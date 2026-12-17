@@ -170,6 +170,37 @@ export async function loadFullImage(id) {
   return snap.exists() ? snap.data().webp : null;
 }
 
+// ---------------------------------------------------------------------------
+//  Chess: game state lives in items/{id}/state/game =
+//    { fen, pgn, white, black, turn: 'w'|'b', status, updatedAt }
+//  The card's `preview` mirrors { fen, white, black, turn, status } so the
+//  board can draw the position and "your move" without another listener.
+// ---------------------------------------------------------------------------
+export const chessStateRef = (itemDocRef) => doc(itemDocRef, 'state', 'game');
+
+// Live updates of the game while the card is open. onData(null) if missing.
+export function watchChess(id, onData, onError) {
+  return onSnapshot(chessStateRef(itemRef(id)),
+    (snap) => onData(snap.exists() ? snap.data() : null), onError);
+}
+
+// A move: game state + card preview in one atomic batch. The rules only
+// accept it from the player whose turn it is.
+export async function saveChessMove(id, state, preview) {
+  const batch = writeBatch(db);
+  batch.update(chessStateRef(itemRef(id)), { ...state, updatedAt: serverTimestamp() });
+  batch.update(itemRef(id), { preview });
+  await batch.commit();
+}
+
+// Resign / agree a draw: either player may change only the status.
+export async function setChessStatus(id, status, preview) {
+  const batch = writeBatch(db);
+  batch.update(chessStateRef(itemRef(id)), { status, updatedAt: serverTimestamp() });
+  batch.update(itemRef(id), { preview });
+  await batch.commit();
+}
+
 // Expose a few things for sub-collection users (chat, chess, pictures).
 export { db as firestore, itemRef, collection, doc, onSnapshot, setDoc, updateDoc, serverTimestamp };
 

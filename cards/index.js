@@ -32,10 +32,12 @@
 
 import note from './note.js';
 import image from './image.js';
+import chess from './chess.js';
 
 export const CARD_TYPES = {
   [note.type]: note,
   [image.type]: image,
+  [chess.type]: chess,
 };
 
 // Order of the "add" buttons in the toolbar.

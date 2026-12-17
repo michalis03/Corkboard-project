@@ -8,8 +8,8 @@ on the board and opens into a modal (desktop) or full-screen view (phone).
 |---|---|
 | 📝 **Note**: short text on a coloured background | ✅ Phase 1 |
 | 🖼️ **Picture**: photo + caption | ✅ Phase 2 |
-| 💬 **Chat**: live group chat, last message + unread dot on the board | Phase 3 |
-| ♟️ **Chess**: a game between two members | Phase 4 |
+| 💬 **Chat**: live group chat, last message + unread dot on the board | Postponed (rules already in place) |
+| ♟️ **Chess**: a game between two members | ✅ Done |
 
 > _Screenshot / GIF placeholder: add `docs/screenshot.png` and link it here._
 
@@ -127,6 +127,24 @@ photo on a `<canvas>` (`cards/image.js` → `processPhoto`):
 - Card + thumbnail + full picture are written in **one batch**, so a card never
   exists without its picture. The full picture is fetched once when the card is
   opened (no live listener), with the blurred thumbnail shown meanwhile.
+
+### Chess
+
+- **Starting a game:** the creator picks the opponent and a colour (white, black or
+  random). The card and `state/game` are created in one batch.
+- **Moves:** drag a piece, or tap it and then tap the target square, which is
+  easier on phones. Legal targets are shown as dots and the last move is
+  highlighted. A pawn reaching the last rank asks which piece to promote to.
+- **Each move is one batch of 2 writes:** `state/game` (`fen`, `pgn`, `turn`,
+  `status`) plus the card's `preview` (`fen`, players, `turn`, `status`). The
+  board draws its mini-board and the green **"Your move!"** dot from `preview`
+  alone, with no listener on the game.
+- **What's stored:** the whole move list (PGN), so chess.js can detect
+  threefold repetition and the 50-move rule. Checkmate, stalemate and draws are
+  detected automatically. Either player can resign at any time.
+- **Loading:** chess.js and react-chessboard (~100 KB) are only downloaded the
+  first time someone opens a chess card.
+- **For a rematch,** start a new chess card.
 
 ## Security model
 
@@ -335,6 +353,7 @@ Spark plan: **50k reads, 20k writes, 20k deletes per day**, 1 GiB stored, and
 | `cards/index.js` | registry of card types (the extension point) |
 | `cards/note.js` | the Note card |
 | `cards/image.js` | the Picture card + in-browser photo shrinking |
+| `cards/chess.js` | the Chess card (chess.js + react-chessboard, loaded on first open) |
 | `admin.js` | Members panel (admins only) |
 | `ui.js` | `Modal`, `Avatar` |
 | `html.js` | `htm` + React hooks in one import |

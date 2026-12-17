@@ -15,6 +15,9 @@
     - React comes from esm.sh. `?external=react` on react-dom stops esm.sh from
       bundling a SECOND copy of React (two copies = broken hooks).
     - htm gives us JSX-like syntax without compiling:  html`<div>${x}</div>`
+    - chess.js / react-chessboard are only downloaded when a chess card is
+      opened (dynamic import in cards/chess.js). `?external=react,react-dom`
+      makes them use OUR React, via the "react/" and "react-dom" entries.
     - Firebase comes from Google's own CDN (gstatic). Bump the version number in
       ALL Firebase lines together.
   -->
@@ -22,8 +25,12 @@
   {
     "imports": {
       "react": "https://esm.sh/react@19.3.1",
-      "react-dom/client": "https://esm.sh/react-dom@19.3.1/client?external=react",
+      "react-dom/client": "https://esm.sh/react-dom@19.3.1/client?external=react,react-dom",
+      "react/": "https://esm.sh/react@19.3.1/",
+      "react-dom": "https://esm.sh/react-dom@19.3.1?external=react",
       "htm": "https://esm.sh/htm@3.1.1",
+      "chess.js": "https://esm.sh/chess.js@1.4.0",
+      "react-chessboard": "https://esm.sh/react-chessboard@5.12.4?external=react,react-dom",
       "firebase/app": "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js",
       "firebase/auth": "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js",
       "firebase/firestore": "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js"
