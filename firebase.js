@@ -17,7 +17,7 @@ import {
   initializeFirestore, connectFirestoreEmulator,
   persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
   collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, getDocs,
-  writeBatch, serverTimestamp, query, limit,
+  writeBatch, serverTimestamp, query, limit, orderBy,
 } from 'firebase/firestore';
 import { firebaseConfig, USE_EMULATORS, BOARD_ID } from './config.js';
 
@@ -115,7 +115,9 @@ export async function createMemberAccount({ email, password, name, colour, admin
 // `hasPendingWrites` tells us a change is our own and not yet confirmed.
 export function watchItems(onData, onError) {
   return onSnapshot(itemsCol, (snap) => {
-    onData(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    // serverTimestamps: 'estimate' → our own just-written timestamps show
+    // the local time instead of null until the server confirms them.
+    onData(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })));
   }, onError);
 }
 
@@ -198,6 +200,42 @@ export async function setChessStatus(id, status, preview) {
   const batch = writeBatch(db);
   batch.update(chessStateRef(itemRef(id)), { status, updatedAt: serverTimestamp() });
   batch.update(itemRef(id), { preview });
+  await batch.commit();
+}
+
+// ---------------------------------------------------------------------------
+//  Chat: messages live in items/{id}/messages/{msgId} = { uid, text, ts }
+//  The card's `preview` = { text, uid, ts, mid } shows the last message on
+//  the board without listening to the messages themselves.
+// ---------------------------------------------------------------------------
+const messagesCol = (id) => collection(itemRef(id), 'messages');
+
+// Live list of the newest `count` messages, oldest first, while the chat is
+// open. `hasMore` tells whether older ones exist (we ask for one extra).
+export function watchMessages(id, count, onData, onError) {
+  const q = query(messagesCol(id), orderBy('ts', 'desc'), limit(count + 1));
+  return onSnapshot(q, (snap) => {
+    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }), pending: d.metadata.hasPendingWrites }));
+    onData(docs.slice(0, count).reverse(), docs.length > count);
+  }, onError);
+}
+
+// Post a message and update the card's preview, in one batch. `ts` must be
+// the server time (the rules check it), hence serverTimestamp().
+export async function sendMessage(id, uid, text) {
+  const ref = doc(messagesCol(id));
+  const batch = writeBatch(db);
+  batch.set(ref, { uid, text, ts: serverTimestamp() });
+  batch.update(itemRef(id), { preview: { text: text.slice(0, 120), uid, ts: serverTimestamp(), mid: ref.id } });
+  await batch.commit();
+}
+
+// Delete one of your own messages. If it was the one shown on the board,
+// `newPreview` replaces it (the previous message, or an empty preview).
+export async function deleteMessage(id, msgId, newPreview) {
+  const batch = writeBatch(db);
+  batch.delete(doc(messagesCol(id), msgId));
+  if (newPreview) batch.update(itemRef(id), { preview: newPreview });
   await batch.commit();
 }
 

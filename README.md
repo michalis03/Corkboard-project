@@ -8,7 +8,7 @@ on the board and opens into a modal (desktop) or full-screen view (phone).
 |---|---|
 | 📝 **Note**: short text on a coloured background | ✅ Phase 1 |
 | 🖼️ **Picture**: photo + caption | ✅ Phase 2 |
-| 💬 **Chat**: live group chat, last message + unread dot on the board | Postponed (rules already in place) |
+| 💬 **Chat**: live group chat, last message + unread dot on the board | ✅ Done |
 | ♟️ **Chess**: a game between two members | ✅ Done |
 
 > _Screenshot / GIF placeholder: add `docs/screenshot.png` and link it here._
@@ -127,6 +127,24 @@ photo on a `<canvas>` (`cards/image.js` → `processPhoto`):
 - Card + thumbnail + full picture are written in **one batch**, so a card never
   exists without its picture. The full picture is fetched once when the card is
   opened (no live listener), with the blurred thumbnail shown meanwhile.
+
+### Chat
+
+- **Sending is one batch of 2 writes:** the message (`uid`, `text`, `ts` = server
+  time) and the card's `preview` (`text` cut to 120 chars, `uid`, `ts`, `mid`).
+  The board shows "Alice: …" and the time from `preview`.
+- **Listening:** messages are only listened to while the chat is open, newest 50
+  first. **Load older messages** adds 50 more at a time.
+- **Unread dot:** a blue dot appears when the last message is newer than the last
+  time *this device* opened the chat, and wasn't sent by you. "Last read" is kept
+  in the browser's `localStorage`, so it costs **no database writes**. The catch:
+  it's per device, so reading on the phone doesn't clear the dot on the PC.
+  (Syncing it would mean one write per person per chat opening.)
+- **Keys:** Enter sends, Shift+Enter adds a new line. On phones, use the ➤ button.
+- **Deleting messages:** you can delete your own (✕). If it was the one shown on the
+  board, the preview falls back to the previous message. Deleting the chat card
+  deletes every message in it.
+- **Renaming:** the creator can rename the chat (click the name at the top).
 
 ### Chess
 
@@ -353,6 +371,7 @@ Spark plan: **50k reads, 20k writes, 20k deletes per day**, 1 GiB stored, and
 | `cards/index.js` | registry of card types (the extension point) |
 | `cards/note.js` | the Note card |
 | `cards/image.js` | the Picture card + in-browser photo shrinking |
+| `cards/chat.js` | the Chat card (messages, unread dot, paging) |
 | `cards/chess.js` | the Chess card (chess.js + react-chessboard, loaded on first open) |
 | `admin.js` | Members panel (admins only) |
 | `ui.js` | `Modal`, `Avatar` |

@@ -33,10 +33,12 @@
 import note from './note.js';
 import image from './image.js';
 import chess from './chess.js';
+import chat from './chat.js';
 
 export const CARD_TYPES = {
   [note.type]: note,
   [image.type]: image,
+  [chat.type]: chat,
   [chess.type]: chess,
 };
 

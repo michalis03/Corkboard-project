@@ -68,7 +68,7 @@ code { font-size: .8em; background: #0001; padding: 1px 4px; border-radius: 4px;
 }
 .brand { font-weight: 700; letter-spacing: .02em; }
 .who { display: flex; align-items: center; gap: 8px; }
-.topbar button.ghost { color: #fff; border-color: #fff4; }
+.topbar button.ghost { color: #fff; border-color: #fff4; white-space: nowrap; }
 @media (max-width: 520px) { .hide-narrow { display: none; } }
 
 .avatar {
@@ -142,8 +142,13 @@ code { font-size: .8em; background: #0001; padding: 1px 4px; border-radius: 4px;
 .add-btn { box-shadow: var(--shadow); min-height: var(--tap); font-weight: 600; border: none; }
 @media (max-width: 520px) {
   .zoom-controls { left: 10px; bottom: max(10px, env(safe-area-inset-bottom)); }
-  .add-bar { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); max-width: 50%; }
-  .zoom-pct { min-width: 46px; }
+  /* Phones: icon-only add buttons in one row, so they don't cover the board. */
+  .add-bar { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); max-width: none; flex-wrap: nowrap; gap: 5px; }
+  .add-btn { width: 42px; min-width: 42px; padding: 0; font-size: 1.25rem; }
+  .add-label { display: none; }
+  .zoom-controls { gap: 0; }
+  .zoom-controls .icon-btn { min-width: 34px; }
+  .zoom-pct { min-width: 44px; }
 }
 
 /* ---------- modal ---------- */
@@ -256,3 +261,52 @@ code { font-size: .8em; background: #0001; padding: 1px 4px; border-radius: 4px;
 .pick-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .pick { display: inline-flex; align-items: center; gap: 6px; }
 .pick.on { background: var(--ink); color: #fff; }
+
+/* ---------- chat card ---------- */
+.chat-preview { display: flex; flex-direction: column; gap: 4px; height: 100%; min-width: 0; }
+.chat-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 18px; }
+.chat-last {
+  font-size: 13px; line-height: 1.35; overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere;
+}
+.chat-last.unread { font-weight: 600; }
+.chat-when { font-size: 11px; margin-top: auto; }
+.unread-dot { background: #2f80ed; }
+
+.chat-expanded {
+  display: flex; flex-direction: column; gap: 8px;
+  height: min(70dvh, 640px);
+}
+@media (max-width: 640px) { .chat-expanded { height: 100%; } .modal-body:has(.chat-expanded) { display: flex; flex-direction: column; } }
+.chat-name { margin: 0; font-size: 1rem; }
+.chat-name-input { font-weight: 700; border-color: transparent; background: transparent; padding: 4px 6px; }
+.chat-name-input:focus { border-color: #0003; background: #fff; }
+.chat-list {
+  flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px;
+  background: #f4efe6; border-radius: 10px; padding: 10px; overscroll-behavior: contain;
+}
+.load-older { align-self: center; margin-bottom: 8px; font-size: .85rem; }
+.chat-empty { text-align: center; margin: auto; }
+.msg { display: flex; align-items: flex-end; gap: 6px; max-width: 85%; }
+.msg.first { margin-top: 8px; }
+.msg.mine { align-self: flex-end; }
+.msg-avatar { width: 26px; flex: none; }
+.bubble {
+  background: #fff; border-radius: 14px; padding: 6px 10px; border-left: 3px solid #ccc;
+  box-shadow: 0 1px 1px #0001; min-width: 60px;
+}
+.msg.mine .bubble { background: #d7f2d0; border-left: none; }
+.msg-name { font-size: .75rem; font-weight: 700; }
+.msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-meta { font-size: .7rem; color: var(--muted); text-align: right; display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.msg-del { border: none; background: none; padding: 0 2px; min-height: 0; color: var(--muted); font-size: .75rem; }
+.composer { display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { resize: none; max-height: 120px; min-height: var(--tap); field-sizing: content; }
+.composer button { min-width: var(--tap); min-height: var(--tap); padding: 0 12px; font-size: 1.1rem; }
+
+/* Very narrow phones (≤ 400 px): zoom controls become a vertical column so
+   they never collide with the add buttons. */
+@media (max-width: 400px) {
+  .zoom-controls { flex-direction: column-reverse; padding: 2px; }
+  .zoom-pct { min-width: 0; padding: 0 4px; font-size: .8rem; }
+}

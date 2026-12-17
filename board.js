@@ -255,8 +255,9 @@ export function Board({ items, members, me, onError }) {
 
       <div className="add-bar">
         ${CARD_TYPE_LIST.map((def) => html`
-          <button key=${def.type} className="add-btn" onClick=${() => onAdd(def)}>
-            <span>${def.icon}</span> ${def.label}
+          <button key=${def.type} className="add-btn" onClick=${() => onAdd(def)}
+            title=${'Add ' + def.label.toLowerCase()} aria-label=${'Add ' + def.label.toLowerCase()}>
+            <span>${def.icon}</span><span className="add-label"> ${def.label}</span>
           </button>`)}
       </div>
 

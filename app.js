@@ -77,7 +77,7 @@ function Main({ me, members, items, onError }) {
       <header className="topbar">
         <div className="brand">📌 Corkboard</div>
         <div className="who">
-          ${meM.admin && html`<button className="ghost" onClick=${() => setShowAdmin(true)}>👥 Members</button>`}
+          ${meM.admin && html`<button className="ghost" onClick=${() => setShowAdmin(true)} aria-label="Members">👥<span className="hide-narrow"> Members</span></button>`}
           <${Avatar} member=${meM} size=${26} />
           <span className="hide-narrow">${meM.name}</span>
           <button className="ghost" onClick=${logout}>Log out</button>
