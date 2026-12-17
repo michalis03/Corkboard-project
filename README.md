@@ -386,5 +386,8 @@ Spark plan: **50k reads, 20k writes, 20k deletes per day**, 1 GiB stored, and
 - **Desktop:** drag the cork to pan; two-finger scroll pans; **Ctrl + scroll** (or
   trackpad pinch) zooms; −/+/⤢ buttons bottom-left. Click a card to open it, drag
   it to move it. Cards also open with Tab + Enter.
-- **Phone:** one finger pans, two fingers pinch-zoom, tap a card to open it,
-  drag a card to move it.
+- **Phone:** one finger pans (even when it starts on a card), two fingers
+  pinch-zoom, tap a card to open it. To move a card, **press and hold** it for
+  a moment until it lifts (Android phones buzz), then drag. A one-time tip
+  explains this. Opened cards fill the screen and shrink to fit above the
+  on-screen keyboard; text boxes use 16 px text so iPhones don't zoom in.

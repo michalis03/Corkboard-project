@@ -16,6 +16,8 @@
 //  Input is done with Pointer Events, which cover mouse, pen AND touch with
 //  one API. While dragging a card we only change local React state; the new
 //  x/y is written to Firestore ONCE, when the finger/mouse is released.
+//  On touch screens a card must be held for a moment before it moves, so a
+//  finger that lands on a card can still pan the board.
 
 import { html, useState, useEffect, useRef, useCallback, useMemo } from './html.js';
 import { CARD_TYPES, CARD_TYPE_LIST } from './cards/index.js';
@@ -91,9 +93,25 @@ export function Board({ items, members, me, onError }) {
     };
   }, [zoomAt, setView]);
 
-  // ---- panning (1 pointer) and pinch-zoom (2 pointers) on the background ----
-  const pointers = useRef(new Map()); // pointerId → {x, y}
+  // ---- touch / mouse gestures -------------------------------------------------
+  //  Everything (background AND cards) is handled here, so one finger on a
+  //  card can still pan the board on a phone:
+  //
+  //   Mouse / pen on a card:   press + move  → drag the card
+  //   Finger on a card:        tap           → open it
+  //                            move at once  → pan the board (like the background)
+  //                            hold ~0.3 s   → the card "lifts" (phone buzzes);
+  //                                            now moving drags the card
+  //   Finger on background:    move → pan
+  //   Two fingers anywhere:    pinch-zoom (and pan)
+  //
+  //  The board captures every pointer, so moves keep arriving here even when
+  //  the finger slides off the card or the board.
+  const HOLD_MS = 300;    // how long to hold a card before it lifts
+  const SLOP = 8;         // px a finger may wobble and still count as a tap/hold
+  const pointers = useRef(new Map()); // pointerId → {x, y} (board-local px)
   const gesture = useRef(null);
+  const [drag, setDrag] = useState(null); // {id, x, y, dropped?} card being dragged
 
   function startGesture() {
     const pts = [...pointers.current.values()];
@@ -117,22 +135,65 @@ export function Board({ items, members, me, onError }) {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
-  function onBgDown(e) {
-    // Cards stop propagation, so anything arriving here is the background.
+  // A finger/mouse went down on the background (item = null) or a card.
+  function onDown(e, item = null) {
+    if (e.button !== 0) return;              // left mouse button / touch / pen only
+    const g = gesture.current;
+    if (g && g.kind === 'card') return;      // already carrying a card: ignore other fingers
     boardRef.current.setPointerCapture(e.pointerId);
-    pointers.current.set(e.pointerId, localPoint(e));
-    startGesture();
+    const p = localPoint(e);
+    pointers.current.set(e.pointerId, p);
+    if (g && g.kind === 'press') clearTimeout(g.timer); // 2nd finger: a pinch, not a hold
+    if (item && pointers.current.size === 1) {
+      const touch = e.pointerType === 'touch';
+      gesture.current = {
+        kind: 'press', item, id: e.pointerId, sx: p.x, sy: p.y, v: viewRef.current, touch,
+        timer: touch ? setTimeout(lift, HOLD_MS) : null,
+      };
+    } else {
+      startGesture();
+    }
   }
 
-  function onBgMove(e) {
-    if (!pointers.current.has(e.pointerId)) return;
-    pointers.current.set(e.pointerId, localPoint(e));
+  // The hold timer fired: the finger stayed still, so pick the card up.
+  function lift() {
     const g = gesture.current;
+    if (!g || g.kind !== 'press') return;
+    g.kind = 'card';
+    if (navigator.vibrate) navigator.vibrate(15);
+    setDrag({ id: g.item.id, x: g.item.x, y: g.item.y });
+    markTipSeen();
+  }
+
+  function onMove(e) {
+    if (!pointers.current.has(e.pointerId)) return;
+    const p = localPoint(e);
+    pointers.current.set(e.pointerId, p);
+    let g = gesture.current;
     if (!g) return;
-    const pts = [...pointers.current.values()];
-    if (g.kind === 'pan') {
-      setView({ ...g.v, x: g.v.x + pts[0].x - g.sx, y: g.v.y + pts[0].y - g.sy });
-    } else if (pts.length >= 2) {
+
+    if (g.kind === 'press') {
+      if (Math.hypot(p.x - g.sx, p.y - g.sy) < (g.touch ? SLOP : 6)) return; // still a tap
+      clearTimeout(g.timer);
+      if (g.touch) {
+        // Finger moved before the hold time: it's a pan, not a card drag.
+        // Start from where the finger went down, so the board doesn't jump.
+        g = gesture.current = { kind: 'pan', sx: g.sx, sy: g.sy, v: g.v };
+      } else {
+        g.kind = 'card';                     // mouse: drag straight away
+      }
+    }
+
+    if (g.kind === 'card') {
+      if (e.pointerId !== g.id) return;
+      const k = viewRef.current.s;
+      setDrag({ id: g.item.id, x: g.item.x + (p.x - g.sx) / k, y: g.item.y + (p.y - g.sy) / k });
+    } else if (g.kind === 'pan') {
+      const pt = [...pointers.current.values()][0];
+      setView({ ...g.v, x: g.v.x + pt.x - g.sx, y: g.v.y + pt.y - g.sy });
+    } else if (g.kind === 'pinch') {
+      const pts = [...pointers.current.values()];
+      if (pts.length < 2) return;
       const [a, b] = pts;
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -143,10 +204,49 @@ export function Board({ items, members, me, onError }) {
     }
   }
 
-  function onBgUp(e) {
+  function onUp(e) {
+    if (!pointers.current.has(e.pointerId)) return;
+    const p = localPoint(e);
     pointers.current.delete(e.pointerId);
+    const g = gesture.current;
+    const cancelled = e.type === 'pointercancel';
+
+    if (g && (g.kind === 'press' || g.kind === 'card') && g.id === e.pointerId) {
+      clearTimeout(g.timer);
+      gesture.current = null;
+      // Use the freshest copy of the card (it may have changed meanwhile).
+      const item = items.find((i) => i.id === g.item.id) || g.item;
+      if (g.kind === 'press') {
+        if (!cancelled) onOpen(item);        // a tap
+      } else if (cancelled) {
+        setDrag(null);
+      } else {
+        const k = viewRef.current.s;
+        const nx = Math.round(g.item.x + (p.x - g.sx) / k);
+        const ny = Math.round(g.item.y + (p.y - g.sy) / k);
+        if (nx === item.x && ny === item.y) { setDrag(null); return; }
+        // Keep showing the dropped position until Firestore reports it
+        // (see the effect below); also clear it if the write fails.
+        setDrag({ id: item.id, x: nx, y: ny, dropped: true });
+        onDrop(item, nx, ny).finally(() => setDrag((d) => (d && d.id === item.id && d.dropped ? null : d)));
+      }
+      if (pointers.current.size) startGesture();
+      return;
+    }
     startGesture(); // e.g. lifting one finger of a pinch continues as a pan
   }
+
+  // Once the database has the dropped position, stop overriding it.
+  useEffect(() => {
+    if (!drag?.dropped) return;
+    const it = items.find((i) => i.id === drag.id);
+    if (!it || (it.x === drag.x && it.y === drag.y)) setDrag(null);
+  }, [items, drag]);
+
+  // One-time tip for touch screens: how to move a card.
+  const isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const [tipSeen, setTipSeen] = useState(() => localStorage.getItem('corkboard.tipSeen') === '1');
+  function markTipSeen() { localStorage.setItem('corkboard.tipSeen', '1'); setTipSeen(true); }
 
   // ---- zoom buttons -----------------------------------------------------------
   const zoomBy = (f) => zoomAt(f, ...centre());
@@ -218,7 +318,6 @@ export function Board({ items, members, me, onError }) {
     }
   }, [items.length]);
 
-  const getScale = useCallback(() => viewRef.current.s, []);
   const openItem = items.find((i) => i.id === openId);
 
   // Close the modal if the open card was deleted (by us or someone else).
@@ -232,19 +331,25 @@ export function Board({ items, members, me, onError }) {
    <div className="board-wrap">
     <div className="board" ref=${boardRef}
       style=${{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${gridSize * 6}px ${gridSize * 6}px` }}
-      onPointerDown=${onBgDown} onPointerMove=${onBgMove}
-      onPointerUp=${onBgUp} onPointerCancel=${onBgUp}>
+      onPointerDown=${(e) => onDown(e)} onPointerMove=${onMove}
+      onPointerUp=${onUp} onPointerCancel=${onUp}>
 
       <div className="world" style=${{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}>
         ${items.map((item) => html`
           <${Card} key=${item.id} item=${item} member=${members[item.createdBy]}
-            members=${members} me=${me}
-            getScale=${getScale} onDrop=${onDrop} onOpen=${onOpen} />`)}
+            members=${members} me=${me} drag=${drag && drag.id === item.id ? drag : null}
+            onDown=${onDown} onOpen=${onOpen} />`)}
       </div>
 
       ${items.length === 0 && html`
         <div className="empty-hint">The board is empty. Add a card with the buttons below ↓</div>`}
     </div>
+
+      ${isTouch && !tipSeen && items.length > 0 && html`
+        <div className="touch-tip" role="status">
+          <span>Drag to look around · pinch to zoom · <b>press and hold</b> a card to move it</span>
+          <button className="icon-btn" onClick=${markTipSeen} aria-label="Dismiss tip">✕</button>
+        </div>`}
 
       <div className="zoom-controls">
         <button className="icon-btn" onClick=${() => zoomBy(1 / 1.25)} aria-label="Zoom out">−</button>
@@ -275,63 +380,25 @@ export function Board({ items, members, me, onError }) {
 // =============================================================================
 //  One card on the board.
 // =============================================================================
-function Card({ item, member, members, me, getScale, onDrop, onOpen }) {
+function Card({ item, member, members, me, drag, onDown, onOpen }) {
+  // Pointer handling lives in Board (see "touch / mouse gestures"); the card
+  // just reports where it was pressed. `drag` is set while it's being moved.
   const def = CARD_TYPES[item.type];
-  const [drag, setDrag] = useState(null); // {x, y} while being dragged
-  const start = useRef(null);
-
-  // When the database position changes (our drop arrived, or someone else
-  // moved it), stop showing the local drag position.
-  useEffect(() => { setDrag(null); }, [item.x, item.y]);
-
-  function down(e) {
-    if (e.button !== 0) return;      // left mouse button / touch / pen only
-    e.stopPropagation();             // don't start panning the board
-    e.currentTarget.setPointerCapture(e.pointerId);
-    start.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: item.x, y: item.y, moved: false };
-  }
-
-  function move(e) {
-    const s = start.current;
-    if (!s || s.id !== e.pointerId) return;
-    const dx = e.clientX - s.sx, dy = e.clientY - s.sy;
-    if (!s.moved && Math.hypot(dx, dy) < 6) return; // small wobble = still a tap
-    s.moved = true;
-    const k = getScale();
-    setDrag({ x: s.x + dx / k, y: s.y + dy / k });
-  }
-
-  function up(e) {
-    const s = start.current;
-    start.current = null;
-    if (!s || s.id !== e.pointerId) return;
-    if (s.moved) {
-      const k = getScale();
-      const nx = s.x + (e.clientX - s.sx) / k, ny = s.y + (e.clientY - s.sy) / k;
-      if (Math.round(nx) === item.x && Math.round(ny) === item.y) { setDrag(null); return; }
-      // The effect above clears `drag` once the new x/y arrives; this also
-      // clears it if the write fails.
-      onDrop(item, nx, ny).finally(() => setDrag(null));
-    } else {
-      onOpen(item);
-    }
-  }
-
-  function cancel() { start.current = null; setDrag(null); }
-
   const x = drag ? drag.x : item.x;
   const y = drag ? drag.y : item.y;
+  const lifted = drag && !drag.dropped;
 
   return html`
-    <div className=${'card card-' + item.type + (drag ? ' dragging' : '')}
+    <div className=${'card card-' + item.type + (lifted ? ' dragging' : '')}
       tabIndex="0" role="button" aria-label=${(def?.label || 'Card') + ' by ' + (member?.name || 'someone')}
       onKeyDown=${(e) => { if (e.key === 'Enter') onOpen(item); }}
+      onContextMenu=${(e) => e.preventDefault()}
       style=${{
         left: x, top: y, width: item.w, height: item.h, zIndex: drag ? 1e9 : item.z,
-        transform: `rotate(${drag ? 0 : item.rot || 0}deg)`,
+        transform: lifted ? 'rotate(0deg) scale(1.04)' : `rotate(${item.rot || 0}deg)`,
         ...(def?.frameStyle ? def.frameStyle(item) : {}),
       }}
-      onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${cancel}>
+      onPointerDown=${(e) => { e.stopPropagation(); onDown(e, item); }}>
       <span className="pin" aria-hidden="true"></span>
       ${def
         ? html`<${def.Preview} item=${item} members=${members} me=${me} />`

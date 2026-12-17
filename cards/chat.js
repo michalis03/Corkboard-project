@@ -179,7 +179,8 @@ function Expanded({ item, members, me }) {
       <form className="composer" onSubmit=${send}>
         <textarea value=${text} rows="1" maxLength=${MAX_LEN} placeholder="Message…"
           onChange=${(e) => setText(e.target.value)} onKeyDown=${onKey} aria-label="Message"></textarea>
-        <button className="primary" disabled=${!text.trim()} aria-label="Send">➤</button>
+        <button className="primary" disabled=${!text.trim()} aria-label="Send"
+          onPointerDown=${(e) => e.preventDefault() /* keep focus (and the phone keyboard) in the message box */}>➤</button>
       </form>
     </div>`;
 }
