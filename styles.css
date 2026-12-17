@@ -132,7 +132,7 @@ code { font-size: .8em; background: #0001; padding: 1px 4px; border-radius: 4px;
 .swatch.on { border-color: var(--ink); box-shadow: 0 0 0 2px #fff inset; }
 
 /* ---------- floating controls ---------- */
-.zoom-controls, .add-bar {
+.zoom-controls {
   position: absolute; display: flex; gap: 6px; align-items: center;
   bottom: max(16px, env(safe-area-inset-bottom)); z-index: 5;
 }
@@ -140,14 +140,8 @@ code { font-size: .8em; background: #0001; padding: 1px 4px; border-radius: 4px;
 .icon-btn { min-width: 36px; min-height: 36px; padding: 0 8px; font-size: 1.1rem; line-height: 1; }
 .zoom-pct { min-width: 56px; padding: 0 6px; font-variant-numeric: tabular-nums; }
 .zoom-controls button { border: none; background: transparent; }
-.add-bar { right: 16px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 230px); }
-.add-btn { box-shadow: var(--shadow); min-height: var(--tap); font-weight: 600; border: none; }
 @media (max-width: 520px) {
   .zoom-controls { left: 10px; bottom: max(10px, env(safe-area-inset-bottom)); }
-  /* Phones: icon-only add buttons in one row, so they don't cover the board. */
-  .add-bar { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); max-width: none; flex-wrap: nowrap; gap: 5px; }
-  .add-btn { width: 42px; min-width: 42px; padding: 0; font-size: 1.25rem; }
-  .add-label { display: none; }
   .zoom-controls { gap: 0; }
   .zoom-controls .icon-btn { min-width: 34px; }
   .zoom-pct { min-width: 44px; }
@@ -352,3 +346,75 @@ code { font-size: .8em; background: #0001; padding: 1px 4px; border-radius: 4px;
   .modal-body { padding: 12px 14px; }
   .modal-foot { padding-left: 14px; padding-right: 14px; }
 }
+
+/* ---------- ＋ add menu (bottom right) ---------- */
+.add-menu {
+  position: absolute; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 6;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+}
+.add-fab {
+  width: 58px; height: 58px; border-radius: 50%; border: none; padding: 0;
+  background: var(--ink); color: #fff; font-size: 2rem; line-height: 1; font-weight: 300;
+  box-shadow: var(--shadow); transition: transform .18s ease;
+}
+.add-menu.open .add-fab { transform: rotate(45deg); }
+.add-options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.add-options li { animation: add-pop .16s ease both; }
+@keyframes add-pop { from { opacity: 0; transform: translateY(10px) scale(.9); } to { opacity: 1; transform: none; } }
+.add-option {
+  display: flex; align-items: center; gap: 10px; border: none; padding: 0 0 0 14px;
+  background: #fff; border-radius: 99px; box-shadow: var(--shadow); min-height: 46px; font-weight: 600;
+}
+.add-option-icon {
+  width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 1.35rem; background: #00000008;
+}
+.add-scrim { position: absolute; inset: 0; z-index: 5; background: #0000001f; }
+@media (max-width: 520px) {
+  .add-menu { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); }
+  .add-fab { width: 54px; height: 54px; }
+}
+
+/* ---------- poll ---------- */
+.poll-preview { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px 24px; overflow: hidden; height: 100%; }
+.poll-question { font-weight: 700; line-height: 1.25; }
+.poll-question.big { margin: 0 0 4px; font-size: 1.15rem; }
+.poll-options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.poll-option {
+  position: relative; display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 5px 8px; border-radius: 7px; background: #ffffff8c; border: 1px solid #0000001a;
+  overflow: hidden; text-align: left; font: inherit; color: inherit; min-height: 30px;
+}
+button.poll-option { min-height: var(--tap); cursor: pointer; }
+.poll-option.picked { border-color: var(--ink); font-weight: 600; }
+.poll-bar { position: absolute; left: 0; top: 0; bottom: 0; background: #0000001a; transition: width .25s ease; }
+.poll-text, .poll-count { position: relative; }
+.poll-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.poll-count { font-variant-numeric: tabular-nums; font-weight: 700; }
+.poll-voters { display: flex; gap: 2px; margin: 2px 0 0 6px; flex-wrap: wrap; }
+.poll-expanded { padding: 14px; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.poll-create { display: flex; flex-direction: column; gap: 8px; }
+.poll-opt-row { margin-top: 0; flex-wrap: nowrap; }
+.poll-opt-row input { flex: 1; width: auto; }
+
+/* ---------- sticker: no card, white die-cut edge + shadow ---------- */
+.card-sticker { border-radius: 0; overflow: visible; }
+.card-sticker .pin, .card-sticker .card-avatar { display: none; }
+.sticker-img {
+  display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+  filter:
+    drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff)
+    drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff)
+    drop-shadow(0 4px 6px rgba(0,0,0,.35));
+}
+.card-sticker.dragging { box-shadow: none; }
+.card-sticker.dragging .sticker-img { filter:
+    drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff)
+    drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff)
+    drop-shadow(0 12px 16px rgba(0,0,0,.4)); }
+.sticker-pick-preview, .sticker-expanded {
+  display: grid; place-items: center; padding: 16px; border-radius: 10px;
+  background: #b98b5e; /* cork colour, so you see how it'll look */
+}
+.sticker-pick-preview .sticker-img { max-height: 220px; width: auto; max-width: 100%; }
+.sticker-expanded .sticker-img { max-height: 60vh; width: auto; max-width: 100%; }

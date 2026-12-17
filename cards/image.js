@@ -30,7 +30,7 @@ const CARD_W = 240;
 
 // Decode the file into something we can draw. createImageBitmap respects the
 // photo's EXIF rotation (phones store sideways pictures + a "rotate me" tag).
-async function decode(file) {
+export async function decode(file) {
   if (window.createImageBitmap) {
     try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* fall back */ }
   }

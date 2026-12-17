@@ -130,7 +130,7 @@ service cloud.firestore {
 
       // The card types the app knows about. Add new types here too.
       function knownType(t) {
-        return t in ['note', 'image', 'chat', 'chess'];
+        return t in ['note', 'image', 'chat', 'chess', 'poll', 'sticker'];
       }
 
       // Position / size / stacking — anyone may change these.
@@ -157,6 +157,18 @@ service cloud.firestore {
               d.content.keys().hasOnly(['caption'])
               && (!('caption' in d.content) || (d.content.caption is string && d.content.caption.size() <= 300))
             )
+          ) && (
+            d.type != 'poll' || (
+              d.content.keys().hasOnly(['question', 'options', 'multi', 'colour', 'closed'])
+              && d.content.question is string && d.content.question.size() >= 1 && d.content.question.size() <= 200
+              && d.content.options is list && d.content.options.size() >= 2 && d.content.options.size() <= 6
+              && (!('multi' in d.content) || d.content.multi is bool)
+              && (!('closed' in d.content) || d.content.closed is bool)
+              && (!('colour' in d.content) || (d.content.colour is string && d.content.colour.matches('^#[0-9a-fA-F]{6}$')))
+            )
+          ) && (
+            // A sticker is just its picture (in preview.thumb): no content.
+            d.type != 'sticker' || d.content.keys().size() == 0
           ) && (
             d.type != 'chat' || (
               d.content.keys().hasOnly(['title'])
@@ -271,6 +283,25 @@ service cloud.firestore {
             );
 
           allow delete: if onBoard(boardId) && parentBefore().createdBy == request.auth.uid;
+        }
+
+        // ---------- poll votes ----------------------------------------------
+        // One doc per voter, id = their uid. Only you write yours, and not
+        // once the poll's creator has closed it. Everyone on the board sees
+        // who voted for what.
+        match /votes/{voterId} {
+          allow read: if onBoard(boardId);
+          allow create, update: if onBoard(boardId)
+            && voterId == request.auth.uid
+            && parentBefore().type == 'poll'
+            && parentBefore().content.get('closed', false) != true
+            && request.resource.data.keys().hasOnly(['choices', 'ts'])
+            && request.resource.data.keys().hasAll(['choices', 'ts'])
+            && request.resource.data.choices is list
+            && request.resource.data.choices.size() <= 6
+            && request.resource.data.ts == request.time;
+          allow delete: if onBoard(boardId)
+            && (voterId == request.auth.uid || parentBefore().createdBy == request.auth.uid);
         }
 
         // ---------- full-size picture ---------------------------------------

@@ -34,13 +34,17 @@ import note from './note.js';
 import image from './image.js';
 import chess from './chess.js';
 import chat from './chat.js';
+import poll from './poll.js';
+import sticker from './sticker.js';
 
 export const CARD_TYPES = {
   [note.type]: note,
+  [poll.type]: poll,
   [image.type]: image,
+  [sticker.type]: sticker,
   [chat.type]: chat,
   [chess.type]: chess,
 };
 
-// Order of the "add" buttons in the toolbar.
+// Order of the options in the ＋ add menu.
 export const CARD_TYPE_LIST = Object.values(CARD_TYPES);

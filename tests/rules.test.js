@@ -394,3 +394,94 @@ describe('full-size pictures', () => {
     await assertSucceeds(b.commit());
   });
 });
+
+// ---------------------------------------------------------------------------
+describe('polls', () => {
+  const poll = (uid, extra = {}) => note(uid, {
+    type: 'poll',
+    content: { question: 'Pizza or sushi?', options: ['Pizza', 'Sushi'], multi: false, colour: '#fff3a3', closed: false },
+    preview: { tally: {} },
+    ...extra,
+  });
+  const vote = (uid, choices = [0]) => ({ choices, ts: serverTimestamp() });
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ITEMS, 'p1'), { ...poll(ALICE), createdAt: Timestamp.now() });
+      await setDoc(doc(ctx.firestore(), ITEMS, 'p2'), {
+        ...poll(ALICE), content: { ...poll(ALICE).content, closed: true }, createdAt: Timestamp.now(),
+      });
+    });
+  });
+
+  test('member can create a poll', async () => {
+    await assertSucceeds(setDoc(doc(db(BOB), ITEMS, 'pnew'), poll(BOB)));
+  });
+
+  test('a poll needs a question and 2..6 answers', async () => {
+    const c = poll(BOB).content;
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 'px'), poll(BOB, { content: { ...c, options: ['only one'] } })));
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 'px'), poll(BOB, { content: { ...c, options: ['1', '2', '3', '4', '5', '6', '7'] } })));
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 'px'), poll(BOB, { content: { ...c, question: '' } })));
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 'px'), poll(BOB, { content: { ...c, evil: 1 } })));
+  });
+
+  test('member votes as themselves, with the board mirror in one batch', async () => {
+    const d = db(BOB);
+    const b = writeBatch(d);
+    b.set(doc(d, ITEMS, 'p1/votes', BOB), vote(BOB, [1]));
+    b.update(doc(d, ITEMS, 'p1'), { ['preview.tally.' + BOB]: [1] });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(setDoc(doc(d, ITEMS, 'p1/votes', BOB), vote(BOB, [])));  // change / take back
+  });
+
+  test('cannot vote as someone else', async () => {
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 'p1/votes', ALICE), vote(ALICE)));
+  });
+
+  test('cannot vote on a closed poll', async () => {
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 'p2/votes', BOB), vote(BOB)));
+  });
+
+  test('cannot put votes on a card that is not a poll', async () => {
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 'n1/votes', BOB), vote(BOB)));
+  });
+
+  test('someone on another board cannot vote or see votes', async () => {
+    await assertFails(setDoc(doc(db(CAROL), ITEMS, 'p1/votes', CAROL), vote(CAROL)));
+    await assertFails(getDocs(collection(db(CAROL), ITEMS, 'p1', 'votes')));
+  });
+
+  test('only the creator can close the poll', async () => {
+    const closed = { ...poll(ALICE).content, closed: true };
+    await assertFails(updateDoc(doc(db(BOB), ITEMS, 'p1'), { content: closed }));
+    await assertSucceeds(updateDoc(doc(db(ALICE), ITEMS, 'p1'), { content: closed }));
+  });
+
+  test('creator can delete the poll with everyone\'s votes', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), ITEMS, 'p1/votes', BOB), { choices: [0], ts: Timestamp.now() });
+    });
+    const d = db(ALICE);
+    const b = writeBatch(d);
+    b.delete(doc(d, ITEMS, 'p1/votes', BOB));
+    b.delete(doc(d, ITEMS, 'p1'));
+    await assertSucceeds(b.commit());
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('stickers', () => {
+  test('member can stick a sticker (picture in preview.thumb, no content)', async () => {
+    const s = note(BOB, { type: 'sticker', preview: { thumb: 'data:image/webp;base64,AAAA' } });
+    delete s.content;
+    await assertSucceeds(setDoc(doc(db(BOB), ITEMS, 's1'), s));
+  });
+
+  test('sticker cannot carry content or an oversized picture', async () => {
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 's2'), note(BOB, { type: 'sticker', content: { text: 'x' } })));
+    const big = note(BOB, { type: 'sticker', preview: { thumb: 'x'.repeat(40001) } });
+    delete big.content;
+    await assertFails(setDoc(doc(db(BOB), ITEMS, 's3'), big));
+  });
+});

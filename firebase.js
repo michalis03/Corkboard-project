@@ -341,6 +341,28 @@ export async function deleteMessage(id, msgId, newPreview) {
   await batch.commit();
 }
 
+// ---------------------------------------------------------------------------
+//  Polls: one vote doc per person at items/{id}/votes/{uid} = { choices, ts }.
+//  The card's `preview.tally.{uid}` mirrors it so the board shows the bars.
+// ---------------------------------------------------------------------------
+const votesCol = (id) => collection(itemRef(id), 'votes');
+
+// Live votes while the poll is open: onData({ uid: [index…] }).
+export const watchVotes = (id, onData, onError) =>
+  onSnapshot(votesCol(id), (snap) => {
+    const m = {};
+    snap.forEach((d) => { m[d.id] = d.data().choices || []; });
+    onData(m);
+  }, onError);
+
+// Your vote (an empty list = no vote) + the board mirror, in one batch.
+export async function castVote(id, uid, choices) {
+  const batch = writeBatch(db);
+  batch.set(doc(votesCol(id), uid), { choices, ts: serverTimestamp() });
+  batch.update(itemRef(id), { ['preview.tally.' + uid]: choices });
+  await batch.commit();
+}
+
 // Expose a few things for sub-collection users (chat, chess, pictures).
 export { db as firestore, itemRef, collection, doc, onSnapshot, setDoc, updateDoc, serverTimestamp };
 

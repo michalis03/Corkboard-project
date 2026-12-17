@@ -10,6 +10,10 @@ on the board and opens into a modal (desktop) or full-screen view (phone).
 | 🖼️ **Picture**: photo + caption | ✅ Phase 2 |
 | 💬 **Chat**: live group chat, last message + unread dot on the board | ✅ Done |
 | ♟️ **Chess**: a game between two members | ✅ Done |
+| 📊 **Poll**: a question with 2–6 answers on a sticky note; everyone sees who voted what | ✅ Done |
+| 🏷️ **Sticker**: a cut-out picture (transparent PNG) stuck straight on the cork, die-cut look | ✅ Done |
+
+New things are added with the round **＋** button in the bottom-right corner.
 
 > _Screenshot / GIF placeholder: add `docs/screenshot.png` and link it here._
 

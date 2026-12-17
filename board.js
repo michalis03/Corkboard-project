@@ -342,7 +342,7 @@ export function Board({ items, members, me, onError }) {
       </div>
 
       ${items.length === 0 && html`
-        <div className="empty-hint">The board is empty. Add a card with the buttons below ↓</div>`}
+        <div className="empty-hint">The board is empty. Add something with the ＋ button ↘</div>`}
     </div>
 
       ${isTouch && !tipSeen && items.length > 0 && html`
@@ -358,13 +358,7 @@ export function Board({ items, members, me, onError }) {
         <button className="icon-btn" onClick=${fitAll} title="Fit all cards" aria-label="Fit all cards">⤢</button>
       </div>
 
-      <div className="add-bar">
-        ${CARD_TYPE_LIST.map((def) => html`
-          <button key=${def.type} className="add-btn" onClick=${() => onAdd(def)}
-            title=${'Add ' + def.label.toLowerCase()} aria-label=${'Add ' + def.label.toLowerCase()}>
-            <span>${def.icon}</span><span className="add-label"> ${def.label}</span>
-          </button>`)}
-      </div>
+      <${AddMenu} onAdd=${onAdd} />
 
       ${openItem && html`
         <${CardModal} item=${openItem} members=${members} me=${me}
@@ -375,6 +369,39 @@ export function Board({ items, members, me, onError }) {
           onCancel=${() => setCreating(null)}
           onCreate=${(fields, extra) => { const d = creating; setCreating(null); create(d, fields, extra); }} />`}
    </div>`;
+}
+
+// =============================================================================
+//  The ＋ button (bottom right). Tap it and every card type fans out above it.
+// =============================================================================
+function AddMenu({ onAdd }) {
+  const [open, setOpen] = useState(false);
+
+  // Escape closes it.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  return html`
+    ${open && html`<div className="add-scrim" onPointerDown=${() => setOpen(false)}></div>`}
+    <div className=${'add-menu' + (open ? ' open' : '')}>
+      ${open && html`
+        <ul className="add-options" role="menu">
+          ${CARD_TYPE_LIST.map((def, i) => html`
+            <li key=${def.type} style=${{ animationDelay: (CARD_TYPE_LIST.length - 1 - i) * 25 + 'ms' }}>
+              <button className="add-option" role="menuitem"
+                onClick=${() => { setOpen(false); onAdd(def); }}>
+                <span className="add-option-label">${def.label}</span>
+                <span className="add-option-icon">${def.icon}</span>
+              </button>
+            </li>`)}
+        </ul>`}
+      <button className="add-fab" onClick=${() => setOpen(!open)}
+        aria-expanded=${open} aria-label=${open ? 'Close add menu' : 'Add something'}>＋</button>
+    </div>`;
 }
 
 // =============================================================================
