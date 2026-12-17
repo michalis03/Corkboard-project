@@ -22,7 +22,7 @@ import {
 import { Board } from './board.js';
 import { AdminPanel } from './admin.js';
 import { Avatar, Modal } from './ui.js';
-import { THEMES, DEFAULT_THEME, themeStyle } from './themes.js';
+import { THEMES, DEFAULT_THEME, themeStyle, themeById, applyFrame } from './themes.js';
 
 const LAST_BOARD_KEY = 'corkboard.board';
 
@@ -108,6 +108,9 @@ function App() {
 function Main({ me, account, people, boardId, boardName, boardTheme, boards, onChoose, items, onError }) {
   const [showAdmin, setShowAdmin] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
+  // The theme also recolours the frame around the board; back to cork on the way out.
+  useEffect(() => { applyFrame(themeById(boardTheme)); }, [boardTheme]);
+  useEffect(() => () => applyFrame(themeById(DEFAULT_THEME)), []);
   // How you appear on this board (falls back to your account's defaults).
   const meM = people[me] || account;
   return html`
@@ -145,7 +148,7 @@ function ThemePicker({ boardId, current, onError, onClose }) {
         ${THEMES.map((t) => html`
           <button key=${t.id} className=${'theme-tile' + (t.id === current ? ' on' : '')}
             onClick=${() => pick(t.id)} aria-pressed=${t.id === current}>
-            <span className="theme-swatch" style=${themeStyle(t, 0.5)}></span>
+            <span className="theme-swatch" style=${{ ...themeStyle(t, 0.5), boxShadow: `inset 0 0 0 5px ${t.frame}` }}></span>
             <span className="theme-name">${t.name}</span>
           </button>`)}
       </div>
