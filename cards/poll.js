@@ -30,7 +30,10 @@ function votersByOption(tally, n) {
 }
 
 // Bars + counts + avatars. `onPick(i)` makes the rows clickable (voting).
-function Results({ c, tally, members, me, onPick, showVoters = true }) {
+// `onBoard`: the buttons stop their pointer-down from reaching the card, so
+// a tap votes instead of opening (or starting to drag) the card.
+const stop = (e) => e.stopPropagation();
+function Results({ c, tally, members, me, onPick, showVoters = true, onBoard = false }) {
   const options = c.options || [];
   const by = votersByOption(tally, options.length);
   const voters = Object.values(tally || {}).filter((v) => v && v.length).length;
@@ -43,8 +46,8 @@ function Results({ c, tally, members, me, onPick, showVoters = true }) {
         const Tag = onPick ? 'button' : 'div';
         return html`
           <li key=${i}>
-            <${Tag} className=${'poll-option' + (mine.includes(i) ? ' picked' : '')}
-              ...${onPick ? { type: 'button', onClick: () => onPick(i) } : {}}>
+            <${Tag} className=${'poll-option' + (mine.includes(i) ? ' picked' : '') + (onBoard ? ' on-board' : '')}
+              ...${onPick ? { type: 'button', onClick: () => onPick(i), ...(onBoard ? { onPointerDown: stop } : {}) } : {}}>
               <span className="poll-bar" style=${{ width: (n / most) * 100 + '%' }}></span>
               <span className="poll-text">${mine.includes(i) ? '✔ ' : ''}${text}</span>
               <span className="poll-count">${n}</span>
@@ -115,12 +118,30 @@ function CreateDialog({ onCreate, onCancel }) {
 // ---------------------------------------------------------------------------
 //  On the board
 // ---------------------------------------------------------------------------
+// Your new choices after tapping answer i: tap again = take it back; one
+// answer replaces the other unless several are allowed.
+function nextChoices(c, tally, me, i) {
+  const cur = tally?.[me] || [];
+  if (cur.includes(i)) return cur.filter((x) => x !== i);
+  return c.multi ? [...cur, i].sort() : [i];
+}
+
+// Vote right on the board: the answers are buttons that keep their taps to
+// themselves (no card drag / open), the rest of the card still opens it.
 function Preview({ item, members, me }) {
   const c = item.content || {};
+  const [err, setErr] = useState('');
+  async function pick(i) {
+    setErr('');
+    try { await castVote(item.id, me, nextChoices(c, item.preview?.tally, me, i)); }
+    catch (e) { setErr(friendlyError(e)); }
+  }
   return html`
     <div className="poll-preview">
       <div className="poll-question">📊 ${c.question}</div>
-      <${Results} c=${c} tally=${item.preview?.tally} members=${members} me=${me} showVoters=${false} />
+      <${Results} c=${c} tally=${item.preview?.tally} members=${members} me=${me}
+        showVoters=${false} onPick=${c.closed ? null : pick} onBoard=${true} />
+      ${err && html`<div className="poll-err">⚠️ ${err}</div>`}
     </div>`;
 }
 
@@ -139,12 +160,8 @@ function Expanded({ item, members, me }) {
 
   async function pick(i) {
     if (c.closed) return;
-    const cur = tally[me] || [];
-    let next;
-    if (cur.includes(i)) next = cur.filter((x) => x !== i);   // tap again = take it back
-    else next = c.multi ? [...cur, i].sort() : [i];
     setMsg('');
-    try { await castVote(item.id, me, next); } catch (e) { setMsg(friendlyError(e)); }
+    try { await castVote(item.id, me, nextChoices(c, tally, me, i)); } catch (e) { setMsg(friendlyError(e)); }
   }
 
   async function setClosed(closed) {

@@ -13,7 +13,9 @@ on the board and opens into a modal (desktop) or full-screen view (phone).
 | 📊 **Poll**: a question with 2–6 answers on a sticky note; everyone sees who voted what | ✅ Done |
 | 🏷️ **Sticker**: a cut-out picture (transparent PNG) stuck straight on the cork, die-cut look | ✅ Done |
 
-New things are added with the round **＋** button in the bottom-right corner.
+New things are added with the round **＋** button in the bottom-right corner. Polls can be voted on straight from the board: tap an answer on the note (tap it again to take your vote back).
+
+**Themes:** the 🎨 button in the top bar picks the board's background (cork, chalkboard, graph paper, polka dots, night sky and more, listed in `themes.js`). It changes for everyone on that board; anyone on the board may change it, and the rules let them touch only the `theme` field.
 
 > _Screenshot / GIF placeholder: add `docs/screenshot.png` and link it here._
 

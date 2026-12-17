@@ -24,6 +24,7 @@ import { CARD_TYPES, CARD_TYPE_LIST } from './cards/index.js';
 import { createItem, updateItem, deleteItem, friendlyError } from './firebase.js';
 import { MIN_ZOOM, MAX_ZOOM } from './config.js';
 import { Modal, Avatar } from './ui.js';
+import { themeById, themeStyle } from './themes.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const VIEW_KEY = 'corkboard.view';
@@ -37,7 +38,7 @@ function loadView() {
 }
 
 // =============================================================================
-export function Board({ items, members, me, onError }) {
+export function Board({ items, members, me, theme, onError }) {
   const boardRef = useRef(null);
   const [view, setViewState] = useState(loadView);
   const viewRef = useRef(view);           // always-current copy for event handlers
@@ -324,13 +325,13 @@ export function Board({ items, members, me, onError }) {
   useEffect(() => { if (openId && !openItem) setOpenId(null); }, [openId, openItem]);
 
   // ---- render -------------------------------------------------------------------
-  const gridSize = 40 * view.s;
+  const look = themeById(theme);
   // Note: controls and modals sit OUTSIDE .board, so the board's pointer
   // capture (used for panning) never steals their clicks.
   return html`
    <div className="board-wrap">
     <div className="board" ref=${boardRef}
-      style=${{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${gridSize * 6}px ${gridSize * 6}px` }}
+      style=${themeStyle(look, view.s, view.x, view.y)}
       onPointerDown=${(e) => onDown(e)} onPointerMove=${onMove}
       onPointerUp=${onUp} onPointerCancel=${onUp}>
 
@@ -342,7 +343,7 @@ export function Board({ items, members, me, onError }) {
       </div>
 
       ${items.length === 0 && html`
-        <div className="empty-hint">The board is empty. Add something with the ＋ button ↘</div>`}
+        <div className="empty-hint" style=${{ color: look.hint }}>The board is empty. Add something with the ＋ button ↘</div>`}
     </div>
 
       ${isTouch && !tipSeen && items.length > 0 && html`

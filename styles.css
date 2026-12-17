@@ -418,3 +418,19 @@ button.poll-option { min-height: var(--tap); cursor: pointer; }
 }
 .sticker-pick-preview .sticker-img { max-height: 220px; width: auto; max-width: 100%; }
 .sticker-expanded .sticker-img { max-height: 60vh; width: auto; max-width: 100%; }
+/* Voting on the board: smaller rows than in the opened poll. */
+button.poll-option.on-board { min-height: 30px; }
+button.poll-option.on-board:hover { border-color: #00000055; }
+.poll-err { font-size: .75rem; color: #b3261e; }
+
+/* ---------- theme picker ---------- */
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.theme-tile {
+  display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 10px;
+  background: #fff; border: 2px solid #0001; text-align: center;
+}
+.theme-tile.on { border-color: var(--ink); }
+.theme-swatch { display: block; height: 60px; border-radius: 6px; box-shadow: inset 0 0 0 1px #0002; }
+.theme-name { font-size: .8rem; font-weight: 600; }
+/* A light ring so the ＋ stays visible on dark themes (night sky, chalkboard). */
+.add-fab { outline: 2px solid #ffffff59; outline-offset: 0; }

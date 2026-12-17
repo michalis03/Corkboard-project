@@ -148,7 +148,10 @@ export async function createBoard(name, me, { name: myName, colour }) {
   return ref.id;
 }
 
-export const renameBoard = (id, name) => setDoc(boardRef(id), { name });
+export const renameBoard = (id, name) => setDoc(boardRef(id), { name }, { merge: true });
+
+// The board's look. Anyone on the board may change it (only this field).
+export const setBoardTheme = (id, theme) => updateDoc(boardRef(id), { theme });
 
 // Remove an account everywhere: every board it's on, then the account.
 export async function deleteAccount(uid, boards = []) {

@@ -485,3 +485,28 @@ describe('stickers', () => {
     await assertFails(setDoc(doc(db(BOB), ITEMS, 's3'), big));
   });
 });
+
+// ---------------------------------------------------------------------------
+describe('board themes', () => {
+  test('anyone on the board can change its theme', async () => {
+    await assertSucceeds(updateDoc(doc(db(BOB), 'board/main'), { theme: 'night' }));
+  });
+
+  test('a member can change only the theme, not the name', async () => {
+    await assertFails(updateDoc(doc(db(BOB), 'board/main'), { name: 'Mine now' }));
+    await assertFails(updateDoc(doc(db(BOB), 'board/main'), { theme: 'night', name: 'x' }));
+  });
+
+  test('theme must be a short id', async () => {
+    await assertFails(updateDoc(doc(db(BOB), 'board/main'), { theme: '<script>' }));
+    await assertFails(updateDoc(doc(db(BOB), 'board/main'), { theme: 5 }));
+  });
+
+  test('someone on another board cannot change this board\'s theme', async () => {
+    await assertFails(updateDoc(doc(db(CAROL), 'board/main'), { theme: 'night' }));
+  });
+
+  test('admin rename keeps the theme field allowed', async () => {
+    await assertSucceeds(setDoc(doc(db(ADMIN), 'board/main'), { name: 'Renamed', theme: 'wood' }));
+  });
+});

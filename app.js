@@ -16,12 +16,13 @@ import { html, useState, useEffect } from './html.js';
 import { createRoot } from 'react-dom/client';
 import { NOT_CONFIGURED, USE_EMULATORS } from './config.js';
 import {
-  watchAuth, watchMyAccount, watchPeople, watchBoardInfo, watchItems, setBoard,
+  watchAuth, watchMyAccount, watchPeople, watchBoardInfo, watchItems, setBoard, setBoardTheme,
   login, logout, resetPassword, friendlyError,
 } from './firebase.js';
 import { Board } from './board.js';
 import { AdminPanel } from './admin.js';
-import { Avatar } from './ui.js';
+import { Avatar, Modal } from './ui.js';
+import { THEMES, DEFAULT_THEME, themeStyle } from './themes.js';
 
 const LAST_BOARD_KEY = 'corkboard.board';
 
@@ -31,6 +32,7 @@ function App() {
   const [chosen, setChosen] = useState(() => localStorage.getItem(LAST_BOARD_KEY));
   const [people, setPeople] = useState(null);        // people on the current board
   const [boardName, setBoardName] = useState('');
+  const [boardTheme, setBoardTheme_] = useState(DEFAULT_THEME);
   const [items, setItems] = useState([]);
   const [badBoards, setBadBoards] = useState([]);    // in your list but the rules say no
   const [error, setError] = useState('');
@@ -59,7 +61,7 @@ function App() {
 
   // 5. That board's people, name and cards.
   useEffect(() => {
-    setPeople(null); setItems([]); setBoardName('');
+    setPeople(null); setItems([]); setBoardName(''); setBoardTheme_(DEFAULT_THEME);
     if (!boardId) return;
     setBoard(boardId);
     // "Not allowed" here is handled by onPeopleErr below, so don't toast it.
@@ -71,7 +73,7 @@ function App() {
     };
     const stops = [
       watchPeople(boardId, setPeople, onPeopleErr),
-      watchBoardInfo(boardId, (b) => setBoardName(b?.name || ''), onErr),
+      watchBoardInfo(boardId, (b) => { setBoardName(b?.name || ''); setBoardTheme_(b?.theme || DEFAULT_THEME); }, onErr),
       watchItems(setItems, onErr),
     ];
     return () => stops.forEach((stop) => stop());
@@ -93,7 +95,7 @@ function App() {
   else if (!boardId && !account.admin) body = html`<${NoBoard} />`;
   else if (boardId && !people) body = html`<div className="splash">📌 Loading board…</div>`;
   else body = html`<${Main} me=${user.uid} account=${account} people=${people || {}}
-    boardId=${boardId} boardName=${boardName} boards=${boards} onChoose=${chooseBoard}
+    boardId=${boardId} boardName=${boardName} boardTheme=${boardTheme} boards=${boards} onChoose=${chooseBoard}
     items=${items} onError=${setError} />`;
 
   return html`
@@ -103,8 +105,9 @@ function App() {
 }
 
 // ---------------------------------------------------------------------------
-function Main({ me, account, people, boardId, boardName, boards, onChoose, items, onError }) {
+function Main({ me, account, people, boardId, boardName, boardTheme, boards, onChoose, items, onError }) {
   const [showAdmin, setShowAdmin] = useState(false);
+  const [showThemes, setShowThemes] = useState(false);
   // How you appear on this board (falls back to your account's defaults).
   const meM = people[me] || account;
   return html`
@@ -114,6 +117,7 @@ function Main({ me, account, people, boardId, boardName, boards, onChoose, items
           ? html`<${BoardSwitcher} boards=${boards} current=${boardId} currentName=${boardName} onChoose=${onChoose} />`
           : boardName || 'Corkboard'}</div>
         <div className="who">
+          ${boardId && html`<button className="ghost" onClick=${() => setShowThemes(true)} aria-label="Board theme" title="Board theme">🎨</button>`}
           ${account.admin && html`<button className="ghost" onClick=${() => setShowAdmin(true)} aria-label="Boards and people">👥<span className="hide-narrow"> Boards</span></button>`}
           <${Avatar} member=${meM} size=${26} />
           <span className="hide-narrow">${meM.name}</span>
@@ -121,10 +125,31 @@ function Main({ me, account, people, boardId, boardName, boards, onChoose, items
         </div>
       </header>
       ${boardId
-        ? html`<${Board} key=${boardId} items=${items} members=${people} me=${me} onError=${onError} />`
+        ? html`<${Board} key=${boardId} items=${items} members=${people} me=${me} theme=${boardTheme} onError=${onError} />`
         : html`<div className="splash">No boards yet. Open 👥 Boards to create one.</div>`}
+      ${showThemes && html`<${ThemePicker} boardId=${boardId} current=${boardTheme} onError=${onError} onClose=${() => setShowThemes(false)} />`}
       ${showAdmin && html`<${AdminPanel} me=${me} account=${account} onClose=${() => setShowAdmin(false)} />`}
     </div>`;
+}
+
+// Pick the board's look. It changes for everyone on this board.
+function ThemePicker({ boardId, current, onError, onClose }) {
+  async function pick(id) {
+    onClose(); // on a phone the picker covers the board: close it to show the result
+    try { await setBoardTheme(boardId, id); } catch (e) { onError(friendlyError(e)); }
+  }
+  return html`
+    <${Modal} title="🎨 Board theme" onClose=${onClose}>
+      <p className="muted small">Changes the background for everyone on this board.</p>
+      <div className="theme-grid">
+        ${THEMES.map((t) => html`
+          <button key=${t.id} className=${'theme-tile' + (t.id === current ? ' on' : '')}
+            onClick=${() => pick(t.id)} aria-pressed=${t.id === current}>
+            <span className="theme-swatch" style=${themeStyle(t, 0.5)}></span>
+            <span className="theme-name">${t.name}</span>
+          </button>`)}
+      </div>
+    <//>`;
 }
 
 // A drop-down of the boards you're on. Names of the other boards are read one
