@@ -4,48 +4,78 @@
 //  Flow:
 //    1. Wait for Firebase Auth to tell us who (if anyone) is logged in.
 //    2. Not logged in       → <Login>.
-//    3. Logged in           → listen to /members. If the rules refuse
-//                             (permission-denied), this login is not a member
-//                             → <NotMember>.
-//    4. Member              → listen to the board's items → <Board>.
+//    3. Logged in           → read your own /members doc (your account and the
+//                             list of boards you're on). None → <NotMember>.
+//    4. Pick the board: the last one used on this device, else the first.
+//    5. Listen to that board's people and items → <Board>.
+//
+//  People on one board never see another board: the rules refuse it, and the
+//  app only ever asks for the boards in your own list.
 
 import { html, useState, useEffect } from './html.js';
 import { createRoot } from 'react-dom/client';
 import { NOT_CONFIGURED, USE_EMULATORS } from './config.js';
 import {
-  watchAuth, watchMembers, watchItems, login, logout, resetPassword, friendlyError,
+  watchAuth, watchMyAccount, watchPeople, watchBoardInfo, watchItems, setBoard,
+  login, logout, resetPassword, friendlyError,
 } from './firebase.js';
 import { Board } from './board.js';
 import { AdminPanel } from './admin.js';
 import { Avatar } from './ui.js';
 
+const LAST_BOARD_KEY = 'corkboard.board';
+
 function App() {
   const [user, setUser] = useState(undefined);       // undefined = still checking
-  const [members, setMembers] = useState(null);      // null = loading
-  const [notMember, setNotMember] = useState(false);
+  const [account, setAccount] = useState(undefined); // undefined = loading, null = not a member
+  const [chosen, setChosen] = useState(() => localStorage.getItem(LAST_BOARD_KEY));
+  const [people, setPeople] = useState(null);        // people on the current board
+  const [boardName, setBoardName] = useState('');
   const [items, setItems] = useState([]);
+  const [badBoards, setBadBoards] = useState([]);    // in your list but the rules say no
   const [error, setError] = useState('');
 
   // 1. Who is logged in?
   useEffect(() => watchAuth(setUser), []);
 
-  // 3. Members list (also our membership check).
+  // 3. Your own account (also the membership check).
   useEffect(() => {
-    setMembers(null); setNotMember(false); setItems([]);
+    setAccount(undefined);
     if (!user) return;
-    return watchMembers(setMembers, (e) => {
-      if (e.code === 'permission-denied') setNotMember(true);
+    setBadBoards([]);
+    return watchMyAccount(user.uid, setAccount, (e) => {
+      if (e.code === 'permission-denied') setAccount(null);
       else setError(friendlyError(e));
     });
   }, [user?.uid]);
 
-  const isMember = !!(user && members && members[user.uid]);
+  // 4. Which board? Only ever one from your own list.
+  const boards = (account?.boards || []).filter((id) => !badBoards.includes(id));
+  const boardId = boards.includes(chosen) ? chosen : boards[0] || null;
+  function chooseBoard(id) {
+    localStorage.setItem(LAST_BOARD_KEY, id);
+    setChosen(id);
+  }
 
-  // 4. The cards on the board — one listener for the whole board.
+  // 5. That board's people, name and cards.
   useEffect(() => {
-    if (!isMember) return;
-    return watchItems(setItems, (e) => setError(friendlyError(e)));
-  }, [isMember]);
+    setPeople(null); setItems([]); setBoardName('');
+    if (!boardId) return;
+    setBoard(boardId);
+    // "Not allowed" here is handled by onPeopleErr below, so don't toast it.
+    const onErr = (e) => { if (e.code !== 'permission-denied') setError(friendlyError(e)); };
+    // Refused = you were taken off this board: skip it and use another.
+    const onPeopleErr = (e) => {
+      if (e.code === 'permission-denied') setBadBoards((b) => [...b, boardId]);
+      else onErr(e);
+    };
+    const stops = [
+      watchPeople(boardId, setPeople, onPeopleErr),
+      watchBoardInfo(boardId, (b) => setBoardName(b?.name || ''), onErr),
+      watchItems(setItems, onErr),
+    ];
+    return () => stops.forEach((stop) => stop());
+  }, [boardId, user?.uid]);
 
   // Auto-hide error messages.
   useEffect(() => {
@@ -58,9 +88,13 @@ function App() {
   if (NOT_CONFIGURED && !USE_EMULATORS) body = html`<${NotConfigured} />`;
   else if (user === undefined) body = html`<div className="splash">📌 Loading…</div>`;
   else if (!user) body = html`<${Login} />`;
-  else if (notMember || (members && !members[user.uid])) body = html`<${NotMember} user=${user} />`;
-  else if (!members) body = html`<div className="splash">📌 Loading board…</div>`;
-  else body = html`<${Main} me=${user.uid} members=${members} items=${items} onError=${setError} />`;
+  else if (account === undefined) body = html`<div className="splash">📌 Loading…</div>`;
+  else if (!account) body = html`<${NotMember} user=${user} />`;
+  else if (!boardId && !account.admin) body = html`<${NoBoard} />`;
+  else if (boardId && !people) body = html`<div className="splash">📌 Loading board…</div>`;
+  else body = html`<${Main} me=${user.uid} account=${account} people=${people || {}}
+    boardId=${boardId} boardName=${boardName} boards=${boards} onChoose=${chooseBoard}
+    items=${items} onError=${setError} />`;
 
   return html`
     ${body}
@@ -69,23 +103,44 @@ function App() {
 }
 
 // ---------------------------------------------------------------------------
-function Main({ me, members, items, onError }) {
+function Main({ me, account, people, boardId, boardName, boards, onChoose, items, onError }) {
   const [showAdmin, setShowAdmin] = useState(false);
-  const meM = members[me];
+  // How you appear on this board (falls back to your account's defaults).
+  const meM = people[me] || account;
   return html`
     <div className="app">
       <header className="topbar">
-        <div className="brand">📌 Corkboard</div>
+        <div className="brand">📌 ${boards.length > 1
+          ? html`<${BoardSwitcher} boards=${boards} current=${boardId} currentName=${boardName} onChoose=${onChoose} />`
+          : boardName || 'Corkboard'}</div>
         <div className="who">
-          ${meM.admin && html`<button className="ghost" onClick=${() => setShowAdmin(true)} aria-label="Members">👥<span className="hide-narrow"> Members</span></button>`}
+          ${account.admin && html`<button className="ghost" onClick=${() => setShowAdmin(true)} aria-label="Boards and people">👥<span className="hide-narrow"> Boards</span></button>`}
           <${Avatar} member=${meM} size=${26} />
           <span className="hide-narrow">${meM.name}</span>
           <button className="ghost" onClick=${logout}>Log out</button>
         </div>
       </header>
-      <${Board} items=${items} members=${members} me=${me} onError=${onError} />
-      ${showAdmin && html`<${AdminPanel} members=${members} me=${me} onClose=${() => setShowAdmin(false)} />`}
+      ${boardId
+        ? html`<${Board} key=${boardId} items=${items} members=${people} me=${me} onError=${onError} />`
+        : html`<div className="splash">No boards yet. Open 👥 Boards to create one.</div>`}
+      ${showAdmin && html`<${AdminPanel} me=${me} account=${account} onClose=${() => setShowAdmin(false)} />`}
     </div>`;
+}
+
+// A drop-down of the boards you're on. Names of the other boards are read one
+// by one (each is a board you're on, so the rules allow it).
+function BoardSwitcher({ boards, current, currentName, onChoose }) {
+  const [names, setNames] = useState({});
+  useEffect(() => {
+    const stops = boards.map((id) => watchBoardInfo(id,
+      (b) => setNames((n) => ({ ...n, [id]: b?.name || id })), () => {}));
+    return () => stops.forEach((stop) => stop());
+  }, [boards.join(',')]);
+  return html`
+    <select className="board-switcher" value=${current} aria-label="Board"
+      onChange=${(e) => onChoose(e.target.value)}>
+      ${boards.map((id) => html`<option key=${id} value=${id}>${id === current ? currentName || names[id] || '…' : names[id] || '…'}</option>`)}
+    </select>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -129,8 +184,19 @@ function NotMember({ user }) {
     <div className="center-page">
       <div className="login">
         <h1>🚫 Not on the list</h1>
-        <p>You're logged in as <strong>${user.email}</strong>, but this account isn't a member of the board.</p>
+        <p>You're logged in as <strong>${user.email}</strong>, but this account isn't a member.</p>
         <p className="muted small">Ask the admin to add you. Your UID: <code>${user.uid}</code></p>
+        <button className="primary" onClick=${logout}>Log out</button>
+      </div>
+    </div>`;
+}
+
+function NoBoard() {
+  return html`
+    <div className="center-page">
+      <div className="login">
+        <h1>📌 No board yet</h1>
+        <p>Your account is ready, but you haven't been added to a board yet. Ask the admin.</p>
         <button className="primary" onClick=${logout}>Log out</button>
       </div>
     </div>`;

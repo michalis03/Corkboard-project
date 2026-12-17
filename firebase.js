@@ -17,9 +17,9 @@ import {
   initializeFirestore, connectFirestoreEmulator,
   persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
   collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, getDocs,
-  writeBatch, serverTimestamp, query, limit, orderBy,
+  writeBatch, serverTimestamp, query, limit, orderBy, arrayUnion, arrayRemove,
 } from 'firebase/firestore';
-import { firebaseConfig, USE_EMULATORS, BOARD_ID } from './config.js';
+import { firebaseConfig, USE_EMULATORS, DEFAULT_BOARD_ID } from './config.js';
 
 // In emulator mode we use a fake "demo-" project: the emulators accept any
 // project id that starts with "demo-" and never touch the real cloud.
@@ -49,12 +49,25 @@ if (USE_EMULATORS) {
 // ---------------------------------------------------------------------------
 //  Paths
 // ---------------------------------------------------------------------------
-const itemsCol = collection(db, 'board', BOARD_ID, 'items');
-const itemRef = (id) => doc(itemsCol, id);
+//  /members/{uid}                  the account: { name, colour, admin, email, boards }
+//  /board/{boardId}                { name }
+//  /board/{boardId}/people/{uid}   who is on the board: { name, colour }
+//  /board/{boardId}/items/…        the cards
+//
+//  The app shows one board at a time. setBoard() picks it; every card
+//  function below works on that board, so card modules don't need to know.
+let boardId = DEFAULT_BOARD_ID;
+export const setBoard = (id) => { boardId = id; };
+export const currentBoard = () => boardId;
+
+const boardRef = (id) => doc(db, 'board', id);
+const peopleCol = (id) => collection(db, 'board', id, 'people');
+const itemsCol = () => collection(db, 'board', boardId, 'items');
+const itemRef = (id) => doc(itemsCol(), id);
 const membersCol = collection(db, 'members');
 
 // Make a new random id for a card without writing anything yet.
-export const newItemId = () => doc(itemsCol).id;
+export const newItemId = () => doc(itemsCol()).id;
 
 // ---------------------------------------------------------------------------
 //  Auth
@@ -65,21 +78,107 @@ export const logout = () => signOut(auth);
 export const resetPassword = (email) => sendPasswordResetEmail(auth, email.trim());
 
 // ---------------------------------------------------------------------------
-//  Members (/members/{uid} = { name, colour, admin, email })
+//  Your account and the boards you're on
 // ---------------------------------------------------------------------------
 
-// Calls onData({ uid: {name, colour, admin, email}, ... }) on every change.
-// onError fires with code 'permission-denied' if this login isn't a member.
-export function watchMembers(onData, onError) {
-  return onSnapshot(membersCol, (snap) => {
-    const map = {};
-    snap.forEach((d) => { map[d.id] = d.data(); });
-    onData(map);
-  }, onError);
+// Snapshot of a collection as { id: data }.
+const toMap = (snap) => { const m = {}; snap.forEach((d) => { m[d.id] = d.data(); }); return m; };
+
+// Your own /members doc. onData(null) if there is none (not a member).
+export function watchMyAccount(uid, onData, onError) {
+  return onSnapshot(doc(membersCol, uid), (snap) => onData(snap.exists() ? snap.data() : null), onError);
+}
+
+// The people on one board: onData({ uid: { name, colour } }).
+export const watchPeople = (id, onData, onError) =>
+  onSnapshot(peopleCol(id), (snap) => onData(toMap(snap)), onError);
+
+// A board's name: onData({ name } | null).
+export const watchBoardInfo = (id, onData, onError) =>
+  onSnapshot(boardRef(id), (snap) => onData(snap.exists() ? snap.data() : null), onError);
+
+// ---------------------------------------------------------------------------
+//  Admin only (the rules refuse these for anyone else)
+// ---------------------------------------------------------------------------
+
+// Every account: onData({ uid: { name, colour, admin, email, boards } }).
+export const watchAccounts = (onData, onError) =>
+  onSnapshot(membersCol, (snap) => onData(toMap(snap)), onError);
+
+// Every board: onData([{ id, name }]).
+export const watchBoards = (onData, onError) =>
+  onSnapshot(collection(db, 'board'), (snap) =>
+    onData(snap.docs.map((d) => ({ id: d.id, name: d.data().name || d.id }))), onError);
+
+// One-time read of a board's people (for the admin panel).
+export async function getPeople(id) {
+  return toMap(await getDocs(peopleCol(id)));
 }
 
 export const saveMember = (uid, data) => setDoc(doc(membersCol, uid), data, { merge: true });
-export const removeMember = (uid) => deleteDoc(doc(membersCol, uid));
+
+// Put someone on a board: their people doc + the board in their list, together.
+export async function addToBoard(id, uid, { name, colour }) {
+  const batch = writeBatch(db);
+  batch.set(doc(peopleCol(id), uid), { name, colour });
+  batch.update(doc(membersCol, uid), { boards: arrayUnion(id) });
+  await batch.commit();
+}
+
+export const updatePerson = (id, uid, { name, colour }) =>
+  setDoc(doc(peopleCol(id), uid), { name, colour });
+
+// Take someone off a board. Access ends at once; their cards stay.
+// hasAccount=false when the account was already deleted (nothing to update).
+export async function removeFromBoard(id, uid, hasAccount = true) {
+  const batch = writeBatch(db);
+  batch.delete(doc(peopleCol(id), uid));
+  if (hasAccount) batch.update(doc(membersCol, uid), { boards: arrayRemove(id) });
+  await batch.commit();
+}
+
+// New board with the admin on it.
+export async function createBoard(name, me, { name: myName, colour }) {
+  const ref = doc(collection(db, 'board'));
+  const batch = writeBatch(db);
+  batch.set(ref, { name });
+  batch.set(doc(peopleCol(ref.id), me), { name: myName, colour });
+  batch.update(doc(membersCol, me), { boards: arrayUnion(ref.id) });
+  await batch.commit();
+  return ref.id;
+}
+
+export const renameBoard = (id, name) => setDoc(boardRef(id), { name });
+
+// Remove an account everywhere: every board it's on, then the account.
+export async function deleteAccount(uid, boards = []) {
+  const batch = writeBatch(db);
+  for (const id of boards) batch.delete(doc(peopleCol(id), uid));
+  batch.delete(doc(membersCol, uid));
+  await batch.commit();
+}
+
+// One-time move to multiple boards: everyone with an account goes on the
+// existing board, with their current name and colour.
+export async function migrateDefaultBoard(accounts) {
+  const id = DEFAULT_BOARD_ID;
+  const batch = writeBatch(db);
+  if (!(await getDoc(boardRef(id))).exists()) batch.set(boardRef(id), { name: 'Corkboard' });
+  for (const [uid, a] of Object.entries(accounts)) {
+    batch.set(doc(peopleCol(id), uid), { name: a.name, colour: a.colour });
+    batch.update(doc(membersCol, uid), { boards: arrayUnion(id) });
+  }
+  await batch.commit();
+}
+
+// Give an existing Firebase login (by its UID) an account and a board, e.g.
+// someone whose account was deleted earlier but whose login still exists.
+export async function addAccountByUid(uid, { name, colour, email, board }) {
+  const batch = writeBatch(db);
+  batch.set(doc(membersCol, uid), { name, colour, admin: false, ...(email ? { email } : {}), boards: [board] });
+  batch.set(doc(peopleCol(board), uid), { name, colour });
+  await batch.commit();
+}
 
 // Admin creates a login for a friend.
 //
@@ -97,13 +196,16 @@ function getHelperAuth() {
   return helperAuth;
 }
 
-export async function createMemberAccount({ email, password, name, colour, admin }) {
+export async function createMemberAccount({ email, password, name, colour, admin, board }) {
   const ha = getHelperAuth();
   const cred = await createUserWithEmailAndPassword(ha, email.trim(), password);
   const uid = cred.user.uid;
   await signOut(ha);
-  // Now (as the admin) give that uid access.
-  await saveMember(uid, { name, colour, admin: !!admin, email: email.trim() });
+  // Now (as the admin) make the account, and put it on the board if given.
+  const batch = writeBatch(db);
+  batch.set(doc(membersCol, uid), { name, colour, admin: !!admin, email: email.trim(), boards: board ? [board] : [] });
+  if (board) batch.set(doc(peopleCol(board), uid), { name, colour });
+  await batch.commit();
   return uid;
 }
 
@@ -114,7 +216,7 @@ export async function createMemberAccount({ email, password, name, colour, admin
 // Calls onData([{ id, ...fields }]) whenever any card changes.
 // `hasPendingWrites` tells us a change is our own and not yet confirmed.
 export function watchItems(onData, onError) {
-  return onSnapshot(itemsCol, (snap) => {
+  return onSnapshot(itemsCol(), (snap) => {
     // serverTimestamps: 'estimate' → our own just-written timestamps show
     // the local time instead of null until the server confirms them.
     onData(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })));
@@ -253,7 +355,7 @@ export function friendlyError(e) {
     'auth/user-disabled': 'This account has been disabled.',
     'auth/too-many-requests': 'Too many attempts. Wait a minute and try again.',
     'auth/network-request-failed': 'No connection to the server.',
-    'auth/email-already-in-use': 'That email already has an account. Add them by UID instead.',
+    'auth/email-already-in-use': 'That email already has a login. Use "Login UID" (UID from Firebase console → Authentication) instead.',
     'auth/weak-password': 'Password must be at least 6 characters.',
     'permission-denied': 'Not allowed (the security rules said no).',
     'unavailable': 'Offline — it will sync when the connection returns.',

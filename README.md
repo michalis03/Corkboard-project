@@ -69,8 +69,9 @@ card"**. Moving a card never collides with a chess move, and loading the board
 never downloads whole chats or full-size pictures.
 
 ```
-members/{uid}                                  { name, colour, email, admin }
-board/main                                     { name }                  (optional)
+members/{uid}                                  { name, colour, email, admin, boards: [boardId…] }
+board/{boardId}                                { name }
+board/{boardId}/people/{uid}                   { name, colour }   ← who is on this board
 board/main/items/{itemId}                      { type, x, y, w, h, rot, z,
                                                  createdBy, createdAt,
                                                  content?,  ← creator-owned (note text/colour, caption…)
@@ -104,6 +105,31 @@ and re-deploying the rules for every new friend. So:
   (you) is created by hand in the Firebase console, which bypasses the rules.
 - Cost: every request does one extra document lookup in the rules (`exists()`),
   which is billed as a read. With 3–5 people that's nothing.
+
+### Several boards, private from each other
+
+One site can hold several boards, each for a different group. **People on one
+board can't tell any other board exists**: not its name, its people or its
+cards. Only the admin creates boards and decides who is on them.
+
+- **`board/{id}/people/{uid}` is the key to a board.** The rules let you read
+  or write anything on a board only if your uid has a doc there. Names and
+  colours live there too, so someone can have a different name on each board.
+- **`members/{uid}` is the account**, readable only by that person and the
+  admin. Its `boards` list is what the app uses to build the board switcher;
+  the admin writes it in the same batch as the `people` doc.
+- The top bar shows a board **switcher** only for people on 2+ boards. The last
+  board used is remembered per device.
+- Card modules get the current board's `people` as their `members` prop, so
+  the chess opponent list and chat names only ever show people on this board.
+- The admin's panel can see every board's name and people list, but the
+  admin only sees a board's **cards** when the admin is on that board too
+  (creating a board puts you on it).
+
+Moving an existing single-board setup over: deploy the rules, push the site,
+then open **👥 Boards** and press **Set up the current board**. That puts every
+account on `board/main` with its current name and colour. Until you press it,
+non-admins see "No board yet".
 
 ### Pictures without Firebase Storage
 
@@ -172,17 +198,20 @@ project to talk to. Anyone can also call Firebase directly with the API key,
 including **creating their own Auth account** through the REST API.
 
 That's why a login alone gets you **nothing**. `firestore.rules` grants access
-only to a signed-in user who has a `members/{uid}` document, and only admins can
-create those. Everything not explicitly allowed is denied.
+to a board only to a signed-in user who has a `board/{id}/people/{uid}`
+document, and only the admin can create those. Everything not explicitly
+allowed is denied.
 
 What the rules **enforce**:
 
 | Data | Rule |
 |---|---|
-| `members` | members read; only admins create/edit/remove; admins can't remove themselves or their own admin flag |
-| items | members read; create only as yourself (`createdBy == your uid`, `createdAt == server time`); **anyone** may change `x y w h rot z preview`; **only the creator** may change `content`/`type` or delete; known types only; size limits on text |
+| `members` (accounts) | read only your own (the admin reads all); only admins create/edit/remove; admins can't remove themselves or their own admin flag; `boards` ≤ 50 |
+| boards | name readable by that board's people and the admin; only the admin creates/renames |
+| `people` | readable by that board's people and the admin; only the admin adds/edits/removes; only `name` (1–40) and `colour` |
+| items | that board's people read; create only as yourself (`createdBy == your uid`, `createdAt == server time`); **anyone** may change `x y w h rot z preview`; **only the creator** may change `content`/`type` or delete; known types only; size limits on text |
 | messages | create only as yourself, with server timestamp, text 1–2000 chars; no edits; delete your own (or the chat card's creator deletes them all) |
-| chess state | both players must be members and the creator must be one of them; only the player whose `turn` it is may update; `white`/`black` can't change; either player may change only `status` (resign/draw) |
+| chess state | both players must be on the same board and the creator must be one of them; only the player whose `turn` it is may update; `white`/`black` can't change; either player may change only `status` (resign/draw) |
 | full images | only the card's creator writes it; string ≤ 900,000 chars (under the 1 MiB doc limit) |
 | anything else | denied |
 
@@ -195,10 +224,14 @@ What the rules **don't** enforce (accepted trade-offs among friends):
   players need to). Size is capped but the content isn't verified.
 - **Removed members keep their Auth login**, but it can't read or write anything.
   Delete it in the console (Authentication → Users) if you want it gone.
-- **Sign-up stays enabled** in Firebase Auth, because the app's "Add member"
-  button needs it. That's safe: a self-made account has no `members` doc.
+- **Sign-up stays enabled** in Firebase Auth, because the app's "New login"
+  button needs it. That's safe: a self-made account has no `members` doc and
+  is on no board.
+- **Whether an email has a login at all** can be guessed from Firebase Auth's
+  login and password-reset responses. It doesn't reveal which board. Among
+  friends: accepted.
 
-Rules tests live in `tests/` (37 tests, see [Running locally](#running-locally)).
+Rules tests live in `tests/` (see [Running locally](#running-locally)).
 
 ## Setup from scratch
 
@@ -229,7 +262,9 @@ Do these once, in order. ☐ = tick when done.
    - `colour` (string) `#e4572e`  (must be `#` + 6 hex digits)
    - `admin` (boolean) `true`
    - `email` (string) your email (optional; enables "Reset password" in the app)
-9. ☐ Open the site, log in, click **👥 Members**, add your friends.
+9. ☐ Open the site, log in, click **👥 Boards**, press **Set up the current
+   board** (puts you on `board/main`), then add your friends. Make more boards
+   with **＋ New board**.
 10. ☐ _Optional hardening_: Google Cloud console → APIs & Services →
     **Credentials** → the "Browser key (auto created by Firebase)" →
     *Application restrictions: Websites* → add
@@ -301,20 +336,25 @@ firebase deploy --only firestore:rules
 
 ## Adding a friend
 
-1. Log in as an admin → **👥 Members** → *Add a member* → **New login**: name,
-   their email, a starting password, colour → *Add member*.
+1. Log in as the admin → **👥 Boards** → pick the board → *Add someone* →
+   **New login**: their email, a starting password, their name on this board,
+   colour → *Add to board*.
 2. Tell them the email + password (in person or by message), and suggest they use
    *Forgot password?* on the login screen to set their own.
 
 That's it: no rules edit, no deploy. Behind the scenes the app creates the Auth
 account through a second, in-memory Firebase instance (so you stay logged in),
-then writes `members/{theirUid}`.
+then writes `members/{theirUid}` and `board/{id}/people/{theirUid}` together.
 
-- **They already have a login** (e.g. you removed them earlier): use the
-  **Existing login (UID)** tab with their UID from Authentication → Users.
-- **Remove**: Members → *Remove*. Access ends immediately, their cards stay on the
-  board. Optionally delete the login in the console.
-- **Make someone admin**: Members → *Edit* → tick *admin*.
+- **Put someone on another board too**: pick that board → *Existing account*.
+  They get a switcher in the top bar. Nobody on either board sees the other.
+- **They already have a login but no account** (e.g. you deleted the account
+  earlier): use **Login UID** with their UID from Authentication → Users.
+- **Take someone off a board**: their row → *Remove*. Access to that board ends
+  immediately; their cards stay. **Delete the account** (Accounts tab) to take
+  them off every board. Optionally delete the login in the console.
+- **Make someone admin**: Accounts tab → *Edit* → tick *admin*. An admin can see
+  every board's people, so only do this for people who may.
 
 ## Adding a new card type
 
@@ -373,7 +413,7 @@ Spark plan: **50k reads, 20k writes, 20k deletes per day**, 1 GiB stored, and
 | `cards/image.js` | the Picture card + in-browser photo shrinking |
 | `cards/chat.js` | the Chat card (messages, unread dot, paging) |
 | `cards/chess.js` | the Chess card (chess.js + react-chessboard, loaded on first open) |
-| `admin.js` | Members panel (admins only) |
+| `admin.js` | Boards & people panel (admin only): boards, who is on each, accounts |
 | `ui.js` | `Modal`, `Avatar` |
 | `html.js` | `htm` + React hooks in one import |
 | `styles.css` | all styles; phones get full-screen modals below 640 px |

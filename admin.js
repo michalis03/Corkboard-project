@@ -1,25 +1,38 @@
 // =============================================================================
-//  admin.js — "Members" panel, shown only to admins.
+//  admin.js — "Boards & people" panel, shown only to the admin.
 // =============================================================================
-//  Lets an admin:
-//    • create a login for a friend (email + starting password) and give it access
-//    • re-add an existing login by its UID (e.g. someone removed earlier)
-//    • change a member's name / colour / admin flag
-//    • send a password-reset email
-//    • remove a member (their login still exists in Firebase Auth but can no
-//      longer read or write anything — delete it in the console if you like)
+//  Boards tab:
+//    • create a board (you're put on it), rename it
+//    • see who's on a board, change their name / colour on that board,
+//      take them off it (access ends at once, their cards stay)
+//    • add an existing account, or make a new login straight onto the board
+//  Accounts tab:
+//    • every login: email, UID, which boards; default name / colour, admin
+//    • send a password-reset email, delete an account (off every board)
+//  Setup banner:
+//    • shown once, when no account is on any board yet (right after the move
+//      to multiple boards): puts everyone on the existing board.
 //
 //  Hiding this panel from non-admins is just convenience: firestore.rules is
-//  what actually stops a non-admin from writing /members.
+//  what actually stops anyone else from writing boards, people or accounts.
 
-import { html, useState } from './html.js';
+import { html, useState, useEffect } from './html.js';
 import { Modal, Avatar } from './ui.js';
-import { createMemberAccount, saveMember, removeMember, resetPassword, friendlyError } from './firebase.js';
+import {
+  watchAccounts, watchBoards, watchPeople, saveMember, addToBoard, updatePerson,
+  removeFromBoard, createBoard, renameBoard, deleteAccount, createMemberAccount,
+  migrateDefaultBoard, addAccountByUid, resetPassword, friendlyError,
+} from './firebase.js';
 import { MEMBER_COLOURS } from './config.js';
 
-export function AdminPanel({ members, me, onClose }) {
-  const list = Object.entries(members).sort((a, b) => a[1].name.localeCompare(b[1].name));
+export function AdminPanel({ me, account, onClose }) {
+  const [tab, setTab] = useState('boards');
+  const [accounts, setAccounts] = useState(null);
+  const [boards, setBoards] = useState([]);
   const [msg, setMsg] = useState('');
+
+  useEffect(() => watchAccounts(setAccounts, (e) => setMsg('⚠️ ' + friendlyError(e))), []);
+  useEffect(() => watchBoards(setBoards, (e) => setMsg('⚠️ ' + friendlyError(e))), []);
 
   // Run an async action and show its outcome as a message.
   async function run(fn, ok) {
@@ -27,32 +40,104 @@ export function AdminPanel({ members, me, onClose }) {
     try { await fn(); setMsg(ok); } catch (e) { setMsg('⚠️ ' + friendlyError(e)); }
   }
 
+  const needsSetup = accounts && Object.values(accounts).every((a) => !a.boards || a.boards.length === 0);
+
   return html`
-    <${Modal} title="👥 Members" onClose=${onClose} size="large">
-      <ul className="member-list">
-        ${list.map(([uid, m]) => html`
-          <${MemberRow} key=${uid} uid=${uid} m=${m} isMe=${uid === me} run=${run} />`)}
-      </ul>
-      <${AddMember} run=${run} usedColours=${list.map(([, m]) => m.colour)} />
+    <${Modal} title="👥 Boards & people" onClose=${onClose} size="large">
+      ${needsSetup && html`
+        <div className="add-member setup-banner">
+          <h3>One-time setup</h3>
+          <p className="small">Nobody is on a board yet. Put every existing account on the current board, with their current name and colour?</p>
+          <button className="primary" onClick=${() => run(() => migrateDefaultBoard(accounts),
+            'Done. Everyone is on the current board.')}>Set up the current board</button>
+        </div>`}
+      <div className="seg admin-tabs">
+        <button type="button" className=${tab === 'boards' ? 'on' : ''} onClick=${() => setTab('boards')}>Boards</button>
+        <button type="button" className=${tab === 'accounts' ? 'on' : ''} onClick=${() => setTab('accounts')}>Accounts</button>
+      </div>
+      ${!accounts
+        ? html`<p className="muted">Loading…</p>`
+        : tab === 'boards'
+          ? html`<${BoardsTab} me=${me} account=${account} accounts=${accounts} boards=${boards} run=${run} />`
+          : html`<${AccountsTab} me=${me} accounts=${accounts} boards=${boards} run=${run} />`}
       ${msg && html`<p className="status-msg">${msg}</p>`}
     <//>`;
 }
 
-function MemberRow({ uid, m, isMe, run }) {
+// ---------------------------------------------------------------------------
+//  Boards
+// ---------------------------------------------------------------------------
+function BoardsTab({ me, account, accounts, boards, run }) {
+  const [sel, setSel] = useState(null);
+  const [newName, setNewName] = useState('');
+  const current = boards.find((b) => b.id === sel) || boards[0];
+
+  function create(e) {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name) return;
+    run(async () => {
+      const id = await createBoard(name, me, account);
+      setSel(id); setNewName('');
+    }, `Board "${name}" created. You're on it; add people below.`);
+  }
+
+  return html`
+    <div className="row">
+      ${boards.length > 0 && html`
+        <label className="grow">Board
+          <select value=${current?.id || ''} onChange=${(e) => setSel(e.target.value)}>
+            ${boards.map((b) => html`<option key=${b.id} value=${b.id}>${b.name}</option>`)}
+          </select>
+        </label>`}
+      <form className="inline-form" onSubmit=${create}>
+        <input value=${newName} maxLength="80" placeholder="New board name" aria-label="New board name"
+          onChange=${(e) => setNewName(e.target.value)} />
+        <button type="submit">＋ New board</button>
+      </form>
+    </div>
+    ${current && html`<${BoardPeople} key=${current.id} board=${current} accounts=${accounts} me=${me} run=${run} />`}`;
+}
+
+function BoardPeople({ board, accounts, me, run }) {
+  const [people, setPeople] = useState(null);
+  const [name, setName] = useState(board.name);
+  useEffect(() => watchPeople(board.id, setPeople, () => setPeople({})), [board.id]);
+
+  if (!people) return html`<p className="muted">Loading…</p>`;
+  const list = Object.entries(people).sort((a, b) => a[1].name.localeCompare(b[1].name));
+  const notOn = Object.entries(accounts).filter(([uid]) => !people[uid])
+    .sort((a, b) => a[1].name.localeCompare(b[1].name));
+
+  return html`
+    <form className="row" onSubmit=${(e) => {
+      e.preventDefault();
+      const n = name.trim();
+      if (n && n !== board.name) run(() => renameBoard(board.id, n), 'Board renamed.');
+    }}>
+      <input className="grow" value=${name} maxLength="80" aria-label="Board name" onChange=${(e) => setName(e.target.value)} />
+      <button type="submit">Rename</button>
+    </form>
+    <p className="muted small">On this board (${list.length}). Only these people can see it, and they can't see any other board.</p>
+    <ul className="member-list">
+      ${list.map(([uid, p]) => html`
+        <${PersonRow} key=${uid} board=${board} uid=${uid} p=${p} acc=${accounts[uid]} isMe=${uid === me} run=${run} />`)}
+    </ul>
+    <${AddToBoard} board=${board} notOn=${notOn} usedColours=${list.map(([, p]) => p.colour)} run=${run} />`;
+}
+
+function PersonRow({ board, uid, p, acc, isMe, run }) {
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(m.name);
-  const [colour, setColour] = useState(m.colour);
-  const [admin, setAdmin] = useState(!!m.admin);
+  const [name, setName] = useState(p.name);
+  const [colour, setColour] = useState(p.colour);
 
   if (editing) {
     return html`
       <li className="member-row editing">
-        <input value=${name} maxLength="40" onChange=${(e) => setName(e.target.value)} aria-label="Name" />
+        <input value=${name} maxLength="40" onChange=${(e) => setName(e.target.value)} aria-label="Name on this board" />
         <${ColourPicker} value=${colour} onChange=${setColour} />
-        <label className="check"><input type="checkbox" checked=${admin} disabled=${isMe}
-          onChange=${(e) => setAdmin(e.target.checked)} /> admin</label>
         <button onClick=${() => run(async () => {
-          await saveMember(uid, { name: name.trim() || m.name, colour, admin });
+          await updatePerson(board.id, uid, { name: name.trim() || p.name, colour });
           setEditing(false);
         }, 'Saved.')}>Save</button>
         <button className="ghost" onClick=${() => setEditing(false)}>Cancel</button>
@@ -61,64 +146,142 @@ function MemberRow({ uid, m, isMe, run }) {
 
   return html`
     <li className="member-row">
-      <${Avatar} member=${m} size=${28} />
+      <${Avatar} member=${p} size=${28} />
       <div className="member-info">
-        <strong>${m.name}</strong>${m.admin && html` <span className="tag">admin</span>`}${isMe && html` <span className="tag">you</span>`}
-        <div className="muted small">${m.email || 'no email stored'} · <code title="Firebase Auth UID">${uid}</code></div>
+        <strong>${p.name}</strong>${isMe && html` <span className="tag">you</span>`}
+        <div className="muted small">${acc ? (acc.email || 'no email stored') : 'account deleted'}</div>
       </div>
       <div className="member-actions">
         <button className="ghost" onClick=${() => setEditing(true)}>Edit</button>
-        ${m.email && html`<button className="ghost" onClick=${() => run(() => resetPassword(m.email), `Password-reset email sent to ${m.email}.`)}>Reset password</button>`}
-        ${!isMe && html`<button className="ghost danger" onClick=${() => {
-          if (confirm(`Remove ${m.name}? They lose access immediately. Their cards stay on the board.`)) {
-            run(() => removeMember(uid), `${m.name} removed.`);
+        <button className="ghost danger" onClick=${() => {
+          const warn = isMe ? ' You will lose access to it too.' : '';
+          if (confirm(`Take ${p.name} off "${board.name}"? They lose access immediately. Their cards stay.${warn}`)) {
+            run(() => removeFromBoard(board.id, uid, !!acc), `${p.name} taken off "${board.name}".`);
           }
-        }}>Remove</button>`}
+        }}>Remove</button>
       </div>
     </li>`;
 }
 
-function AddMember({ run, usedColours }) {
+function AddToBoard({ board, notOn, usedColours, run }) {
   const freeColour = MEMBER_COLOURS.find((c) => !usedColours.includes(c)) || MEMBER_COLOURS[0];
-  const [mode, setMode] = useState('new'); // 'new' account or existing 'uid'
-  const [f, setF] = useState({ name: '', email: '', password: '', uid: '', colour: freeColour, admin: false });
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const [mode, setMode] = useState(notOn.length ? 'existing' : 'new');
+  const [f, setF] = useState({ uid: '', name: '', email: '', password: '', colour: freeColour });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  // Picking an existing account fills in its usual name and colour.
+  function pick(uid) {
+    const a = notOn.find(([u]) => u === uid)?.[1];
+    setF({ ...f, uid, name: a?.name || '', colour: a?.colour || freeColour });
+  }
 
   function submit(e) {
     e.preventDefault();
     const name = f.name.trim();
     if (!name) return;
-    if (mode === 'new') {
+    if (mode === 'existing') {
+      if (!f.uid) return;
       run(async () => {
-        await createMemberAccount({ ...f, name });
-        setF({ ...f, name: '', email: '', password: '' });
-      }, `Account created for ${name}. Send them the email + password (e.g. in person or by message) and ask them to change it with "Reset password".`);
+        await addToBoard(board.id, f.uid, { name, colour: f.colour });
+        setF({ ...f, uid: '', name: '' });
+      }, `${name} added to "${board.name}".`);
+    } else if (mode === 'uid') {
+      // A login that exists in Firebase Auth but has no account (e.g. deleted earlier).
+      run(async () => {
+        await addAccountByUid(f.uid.trim(), { name, colour: f.colour, email: f.email.trim(), board: board.id });
+        setF({ ...f, uid: '', name: '', email: '' });
+      }, `${name} added to "${board.name}".`);
     } else {
       run(async () => {
-        await saveMember(f.uid.trim(), { name, colour: f.colour, admin: f.admin, ...(f.email ? { email: f.email.trim() } : {}) });
-        setF({ ...f, name: '', email: '', uid: '' });
-      }, `${name} added.`);
+        await createMemberAccount({ email: f.email, password: f.password, name, colour: f.colour, admin: false, board: board.id });
+        setF({ ...f, name: '', email: '', password: '' });
+      }, `Account created for ${name} on "${board.name}". Send them the email + password (e.g. in person or by message) and ask them to change it with "Forgot password?".`);
     }
   }
 
   return html`
     <form className="add-member" onSubmit=${submit}>
-      <h3>Add a member</h3>
+      <h3>Add someone to "${board.name}"</h3>
       <div className="seg">
+        <button type="button" className=${mode === 'existing' ? 'on' : ''} onClick=${() => setMode('existing')}>Existing account</button>
         <button type="button" className=${mode === 'new' ? 'on' : ''} onClick=${() => setMode('new')}>New login</button>
-        <button type="button" className=${mode === 'uid' ? 'on' : ''} onClick=${() => setMode('uid')}>Existing login (UID)</button>
+        <button type="button" className=${mode === 'uid' ? 'on' : ''} onClick=${() => setMode('uid')}>Login UID</button>
       </div>
-      <label>Name<input required maxLength="40" value=${f.name} onChange=${set('name')} placeholder="Alice" /></label>
-      <label>Email<input type="email" required=${mode === 'new'} value=${f.email} onChange=${set('email')} placeholder="alice@example.com" autoComplete="off" /></label>
-      ${mode === 'new'
-        ? html`<label>Starting password<input type="text" required minLength="6" value=${f.password} onChange=${set('password')} placeholder="at least 6 characters" autoComplete="new-password" /></label>`
-        : html`<label>UID<input required value=${f.uid} onChange=${set('uid')} placeholder="from Firebase console → Authentication" /></label>`}
-      <div className="row">
-        <${ColourPicker} value=${f.colour} onChange=${(c) => setF({ ...f, colour: c })} />
-        <label className="check"><input type="checkbox" checked=${f.admin} onChange=${set('admin')} /> admin</label>
-      </div>
-      <button type="submit" className="primary">Add member</button>
+      ${mode === 'existing'
+        ? (notOn.length
+          ? html`<label>Account<select required value=${f.uid} onChange=${(e) => pick(e.target.value)}>
+              <option value="">Choose…</option>
+              ${notOn.map(([uid, a]) => html`<option key=${uid} value=${uid}>${a.name}${a.email ? ` (${a.email})` : ''}</option>`)}
+            </select></label>`
+          : html`<p className="muted small">Every account is already on this board.</p>`)
+        : mode === 'uid'
+        ? html`
+          <label>UID<input required value=${f.uid} onChange=${set('uid')} placeholder="from Firebase console → Authentication" /></label>
+          <label>Email (optional)<input type="email" value=${f.email} onChange=${set('email')} autoComplete="off" /></label>`
+        : html`
+          <label>Email<input type="email" required value=${f.email} onChange=${set('email')} placeholder="alice@example.com" autoComplete="off" /></label>
+          <label>Starting password<input type="text" required minLength="6" value=${f.password} onChange=${set('password')} placeholder="at least 6 characters" autoComplete="new-password" /></label>`}
+      <label>Name on this board<input required maxLength="40" value=${f.name} onChange=${set('name')} placeholder="Alice" /></label>
+      <div className="row"><${ColourPicker} value=${f.colour} onChange=${(c) => setF({ ...f, colour: c })} /></div>
+      <button type="submit" className="primary">Add to board</button>
     </form>`;
+}
+
+// ---------------------------------------------------------------------------
+//  Accounts
+// ---------------------------------------------------------------------------
+function AccountsTab({ me, accounts, boards, run }) {
+  const list = Object.entries(accounts).sort((a, b) => a[1].name.localeCompare(b[1].name));
+  const boardName = (id) => boards.find((b) => b.id === id)?.name || id;
+  return html`
+    <p className="muted small">Every login. People never see this list; each board only shows its own people.</p>
+    <ul className="member-list">
+      ${list.map(([uid, a]) => html`
+        <${AccountRow} key=${uid} uid=${uid} a=${a} isMe=${uid === me} boardName=${boardName} run=${run} />`)}
+    </ul>
+    <p className="muted small">To add a new person, open the Boards tab and use "New login" on their board.</p>`;
+}
+
+function AccountRow({ uid, a, isMe, boardName, run }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(a.name);
+  const [colour, setColour] = useState(a.colour);
+  const [admin, setAdmin] = useState(!!a.admin);
+  const onBoards = a.boards || [];
+
+  if (editing) {
+    return html`
+      <li className="member-row editing">
+        <input value=${name} maxLength="40" onChange=${(e) => setName(e.target.value)} aria-label="Default name" />
+        <${ColourPicker} value=${colour} onChange=${setColour} />
+        <label className="check"><input type="checkbox" checked=${admin} disabled=${isMe}
+          onChange=${(e) => setAdmin(e.target.checked)} /> admin</label>
+        <button onClick=${() => run(async () => {
+          await saveMember(uid, { name: name.trim() || a.name, colour, admin });
+          setEditing(false);
+        }, 'Saved. (Names on boards are changed in the Boards tab.)')}>Save</button>
+        <button className="ghost" onClick=${() => setEditing(false)}>Cancel</button>
+      </li>`;
+  }
+
+  return html`
+    <li className="member-row">
+      <${Avatar} member=${a} size=${28} />
+      <div className="member-info">
+        <strong>${a.name}</strong>${a.admin && html` <span className="tag">admin</span>`}${isMe && html` <span className="tag">you</span>`}
+        <div className="muted small">${a.email || 'no email stored'} · <code title="Firebase Auth UID">${uid}</code></div>
+        <div className="muted small">${onBoards.length ? 'Boards: ' + onBoards.map(boardName).join(', ') : 'Not on any board'}</div>
+      </div>
+      <div className="member-actions">
+        <button className="ghost" onClick=${() => setEditing(true)}>Edit</button>
+        ${a.email && html`<button className="ghost" onClick=${() => run(() => resetPassword(a.email), `Password-reset email sent to ${a.email}.`)}>Reset password</button>`}
+        ${!isMe && html`<button className="ghost danger" onClick=${() => {
+          if (confirm(`Delete ${a.name}'s account? They're taken off every board and lose access immediately. Their cards stay. (Their login still exists in Firebase Authentication; delete it there if you like.)`)) {
+            run(() => deleteAccount(uid, onBoards), `${a.name}'s account deleted.`);
+          }
+        }}>Delete</button>`}
+      </div>
+    </li>`;
 }
 
 function ColourPicker({ value, onChange }) {

@@ -19,17 +19,21 @@ import {
 
 let env;
 
-// Our cast: two members, one admin, and one stranger who has a valid login
-// (e.g. made their own account via the REST API) but no members doc.
+// Our cast: the admin, Alice and Bob on board "main"; Carol only on board
+// "other"; and a stranger who has a valid login (e.g. made their own account
+// via the REST API) but no account doc and no board.
 const ADMIN = 'uid_mike';
 const ALICE = 'uid_alice';
 const BOB = 'uid_bob';
+const CAROL = 'uid_carol';
 const STRANGER = 'uid_stranger';
 
 const db = (uid) => env.authenticatedContext(uid).firestore();
 const anonDb = () => env.unauthenticatedContext().firestore();
 
 const ITEMS = 'board/main/items';
+const PEOPLE = 'board/main/people';
+const OTHER = 'board/other';
 
 // A valid new note card for `uid`.
 function note(uid, extra = {}) {
@@ -60,10 +64,20 @@ beforeEach(async () => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
     const d = ctx.firestore();
-    await setDoc(doc(d, 'members', ADMIN), { name: 'Mike', colour: '#e4572e', admin: true });
-    await setDoc(doc(d, 'members', ALICE), { name: 'Alice', colour: '#17bebb', admin: false });
-    await setDoc(doc(d, 'members', BOB), { name: 'Bob', colour: '#76b041', admin: false });
+    await setDoc(doc(d, 'members', ADMIN), { name: 'Mike', colour: '#e4572e', admin: true, boards: ['main'] });
+    await setDoc(doc(d, 'members', ALICE), { name: 'Alice', colour: '#17bebb', admin: false, boards: ['main'] });
+    await setDoc(doc(d, 'members', BOB), { name: 'Bob', colour: '#76b041', admin: false, boards: ['main'] });
+    await setDoc(doc(d, 'members', CAROL), { name: 'Carol', colour: '#ffc914', admin: false, boards: ['other'] });
     await setDoc(doc(d, 'board/main'), { name: 'Our board' });
+    await setDoc(doc(d, PEOPLE, ADMIN), { name: 'Mike', colour: '#e4572e' });
+    await setDoc(doc(d, PEOPLE, ALICE), { name: 'Alice', colour: '#17bebb' });
+    await setDoc(doc(d, PEOPLE, BOB), { name: 'Bob', colour: '#76b041' });
+    // A second board the main-board people must not see. The admin is NOT on it.
+    await setDoc(doc(d, OTHER), { name: 'Secret board' });
+    await setDoc(doc(d, OTHER, 'people', CAROL), { name: 'Carol', colour: '#ffc914' });
+    await setDoc(doc(d, OTHER, 'items', 'n9'), { ...note(CAROL), createdAt: Timestamp.now() });
+    await setDoc(doc(d, OTHER, 'items', 'c9'), { ...note(CAROL), type: 'chat', content: { title: 'Chat' }, createdAt: Timestamp.now() });
+    await setDoc(doc(d, OTHER, 'items', 'c9/messages/m9'), { uid: CAROL, text: 'psst', ts: Timestamp.now() });
     // A note, a chat and a chess game, all created by Alice.
     await setDoc(doc(d, ITEMS, 'n1'), { ...note(ALICE), createdAt: Timestamp.now() });
     await setDoc(doc(d, ITEMS, 'c1'), { ...note(ALICE), type: 'chat', content: { title: 'Chat' }, createdAt: Timestamp.now() });
@@ -91,10 +105,10 @@ describe('who can read', () => {
     await assertFails(getDocs(collection(db(STRANGER), `${ITEMS}/c1/messages`)));
   });
 
-  test('member: can read board, items, members and sub-documents', async () => {
+  test('member: can read board, people, items and sub-documents', async () => {
     await assertSucceeds(getDoc(doc(db(BOB), 'board/main')));
+    await assertSucceeds(getDocs(collection(db(BOB), PEOPLE)));
     await assertSucceeds(getDocs(collection(db(BOB), ITEMS)));
-    await assertSucceeds(getDocs(collection(db(BOB), 'members')));
     await assertSucceeds(getDocs(collection(db(BOB), `${ITEMS}/c1/messages`)));
     await assertSucceeds(getDoc(doc(db(BOB), `${ITEMS}/k1/state/game`)));
     await assertSucceeds(getDoc(doc(db(BOB), `${ITEMS}/i1/full/data`)));
@@ -136,9 +150,87 @@ describe('members (admin-managed)', () => {
     await assertFails(updateDoc(doc(db(ADMIN), 'members', ADMIN), { admin: false }));
   });
 
-  test('removed member immediately loses access', async () => {
-    await assertSucceeds(deleteDoc(doc(db(ADMIN), 'members', BOB)));
+  test('a member reads only their own account; nobody but the admin lists accounts', async () => {
+    await assertSucceeds(getDoc(doc(db(BOB), 'members', BOB)));
+    await assertFails(getDoc(doc(db(BOB), 'members', ALICE)));
+    await assertFails(getDocs(collection(db(BOB), 'members')));
+    await assertSucceeds(getDocs(collection(db(ADMIN), 'members')));
+  });
+
+  test('a member cannot change their own board list', async () => {
+    await assertFails(updateDoc(doc(db(BOB), 'members', BOB), { boards: ['main', 'other'] }));
+  });
+
+  test('admin can set the board list; more than 50 boards is rejected', async () => {
+    await assertSucceeds(updateDoc(doc(db(ADMIN), 'members', BOB), { boards: ['main', 'other'] }));
+    await assertFails(updateDoc(doc(db(ADMIN), 'members', BOB), { boards: Array.from({ length: 51 }, (_, i) => 'b' + i) }));
+  });
+
+  test('removed from the board: immediately loses access to it', async () => {
+    await assertSucceeds(deleteDoc(doc(db(ADMIN), PEOPLE, BOB)));
     await assertFails(getDocs(collection(db(BOB), ITEMS)));
+    await assertFails(getDoc(doc(db(BOB), 'board/main')));
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('boards are private from each other', () => {
+  const otherPaths = [
+    [OTHER], [OTHER, 'people', CAROL], [OTHER, 'items', 'n9'], [OTHER, 'items', 'c9/messages/m9'],
+  ];
+
+  test('someone on board main cannot read anything on board other', async () => {
+    for (const p of otherPaths) await assertFails(getDoc(doc(db(ALICE), ...p)));
+    await assertFails(getDocs(collection(db(ALICE), OTHER, 'people')));
+    await assertFails(getDocs(collection(db(ALICE), OTHER, 'items')));
+    await assertFails(getDocs(collection(db(ALICE), OTHER, 'items', 'c9', 'messages')));
+  });
+
+  test('someone on board other cannot read anything on board main', async () => {
+    await assertFails(getDoc(doc(db(CAROL), 'board/main')));
+    await assertFails(getDocs(collection(db(CAROL), PEOPLE)));
+    await assertFails(getDocs(collection(db(CAROL), ITEMS)));
+    await assertFails(getDocs(collection(db(CAROL), `${ITEMS}/c1/messages`)));
+    await assertFails(getDoc(doc(db(CAROL), `${ITEMS}/k1/state/game`)));
+    await assertFails(getDoc(doc(db(CAROL), `${ITEMS}/i1/full/data`)));
+  });
+
+  test('cannot write to a board you are not on', async () => {
+    await assertFails(setDoc(doc(db(ALICE), OTHER, 'items', 'x'), note(ALICE)));
+    await assertFails(updateDoc(doc(db(ALICE), OTHER, 'items', 'n9'), { x: 1 }));
+    await assertFails(addDoc(collection(db(ALICE), OTHER, 'items', 'c9', 'messages'), { uid: ALICE, text: 'hi', ts: serverTimestamp() }));
+  });
+
+  test('admin sees every board name and people list, but not the cards of a board they are not on', async () => {
+    await assertSucceeds(getDoc(doc(db(ADMIN), OTHER)));
+    await assertSucceeds(getDocs(collection(db(ADMIN), OTHER, 'people')));
+    await assertFails(getDocs(collection(db(ADMIN), OTHER, 'items')));
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('people (admin-managed)', () => {
+  test('only the admin adds people to a board', async () => {
+    await assertFails(setDoc(doc(db(ALICE), OTHER, 'people', ALICE), { name: 'Alice', colour: '#17bebb' }));
+    await assertFails(setDoc(doc(db(STRANGER), PEOPLE, STRANGER), { name: 'Me', colour: '#17bebb' }));
+    await assertSucceeds(setDoc(doc(db(ADMIN), OTHER, 'people', ALICE), { name: 'Al', colour: '#17bebb' }));
+    await assertSucceeds(getDocs(collection(db(ALICE), OTHER, 'items')));
+  });
+
+  test('admin can create a board', async () => {
+    await assertSucceeds(setDoc(doc(db(ADMIN), 'board/new'), { name: 'Family' }));
+    await assertFails(setDoc(doc(db(ALICE), 'board/new2'), { name: 'Mine' }));
+  });
+
+  test('people docs hold only a valid name and colour', async () => {
+    await assertFails(setDoc(doc(db(ADMIN), PEOPLE, CAROL), { name: 'Carol', colour: 'red' }));
+    await assertFails(setDoc(doc(db(ADMIN), PEOPLE, CAROL), { name: '', colour: '#ffc914' }));
+    await assertFails(setDoc(doc(db(ADMIN), PEOPLE, CAROL), { name: 'Carol', colour: '#ffc914', email: 'c@x.com' }));
+  });
+
+  test('a member cannot rename themselves or remove others', async () => {
+    await assertFails(updateDoc(doc(db(BOB), PEOPLE, BOB), { name: 'Boss' }));
+    await assertFails(deleteDoc(doc(db(BOB), PEOPLE, ALICE)));
   });
 });
 
@@ -268,6 +360,11 @@ describe('chess', () => {
     notPlaying.set(doc(d, ITEMS, 'k3'), note(BOB, { type: 'chess', content: {} }));
     notPlaying.set(doc(d, ITEMS, 'k3/state/game'), { fen: 's', pgn: '', white: ALICE, black: ADMIN, turn: 'w', status: 'active' });
     await assertFails(notPlaying.commit());
+
+    const otherBoardOpponent = writeBatch(d);
+    otherBoardOpponent.set(doc(d, ITEMS, 'k5'), note(BOB, { type: 'chess', content: {} }));
+    otherBoardOpponent.set(doc(d, ITEMS, 'k5/state/game'), { fen: 's', pgn: '', white: BOB, black: CAROL, turn: 'w', status: 'active' });
+    await assertFails(otherBoardOpponent.commit());
 
     const strangerOpponent = writeBatch(d);
     strangerOpponent.set(doc(d, ITEMS, 'k4'), note(BOB, { type: 'chess', content: {} }));

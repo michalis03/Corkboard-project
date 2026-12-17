@@ -29,8 +29,8 @@ export const USE_EMULATORS =
   ['localhost', '127.0.0.1'].includes(location.hostname) &&
   new URLSearchParams(location.search).has('emu');
 
-// All cards live under /board/{BOARD_ID}/items. One board for now.
-export const BOARD_ID = 'main';
+// The board that existed before multiple boards; also the fallback board id.
+export const DEFAULT_BOARD_ID = 'main';
 
 // Colours offered for notes and for members.
 export const NOTE_COLOURS = ['#fff3a3', '#ffd1dc', '#c8f7c5', '#cde7ff', '#ffe0b3', '#e6d4ff', '#ffffff'];
