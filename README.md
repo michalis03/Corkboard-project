@@ -7,7 +7,7 @@ on the board and opens into a modal (desktop) or full-screen view (phone).
 | Card | Status |
 |---|---|
 | 📝 **Note**: short text on a coloured background | ✅ Phase 1 |
-| 🖼️ **Picture**: photo + caption | Phase 2 |
+| 🖼️ **Picture**: photo + caption | ✅ Phase 2 |
 | 💬 **Chat**: live group chat, last message + unread dot on the board | Phase 3 |
 | ♟️ **Chess**: a game between two members | Phase 4 |
 
@@ -104,6 +104,29 @@ and re-deploying the rules for every new friend. So:
   (you) is created by hand in the Firebase console, which bypasses the rules.
 - Cost: every request does one extra document lookup in the rules (`exists()`),
   which is billed as a read. With 3–5 people that's nothing.
+
+### Pictures without Firebase Storage
+
+Storage isn't on the free plan, so photos are stored **as text inside Firestore
+documents** (base64 `data:` URLs). Before uploading, the browser shrinks the
+photo on a `<canvas>` (`cards/image.js` → `processPhoto`):
+
+| Copy | Where | Size |
+|---|---|---|
+| thumbnail | `items/{id}.preview.thumb` | longest side 320 px, ≤ 30,000 chars (~22 KB) |
+| full | `items/{id}/full/data.webp` | longest side 1600 px, ≤ 680,000 chars (~500 KB) |
+
+- If a copy is too big, it tries lower quality (0.82 → 0.4), then 25 % smaller
+  dimensions, and repeats. A 13.7 MB, 12-megapixel worst-case photo ends up at
+  1200 px / ~450 KB in under 2 s.
+- **WebP** is used where the browser can encode it. Older Safari can't, so it
+  falls back to **JPEG** automatically. Phone photos stored sideways are
+  rotated correctly (EXIF orientation).
+- Files over 40 MB, non-images, and formats the browser can't decode (e.g.
+  iPhone HEIC opened on Windows) are refused with a clear message.
+- Card + thumbnail + full picture are written in **one batch**, so a card never
+  exists without its picture. The full picture is fetched once when the card is
+  opened (no live listener), with the blurred thumbnail shown meanwhile.
 
 ## Security model
 
@@ -311,6 +334,7 @@ Spark plan: **50k reads, 20k writes, 20k deletes per day**, 1 GiB stored, and
 | `board.js` | pan / pinch / wheel zoom, card drag, add buttons, card modal |
 | `cards/index.js` | registry of card types (the extension point) |
 | `cards/note.js` | the Note card |
+| `cards/image.js` | the Picture card + in-browser photo shrinking |
 | `admin.js` | Members panel (admins only) |
 | `ui.js` | `Modal`, `Avatar` |
 | `html.js` | `htm` + React hooks in one import |

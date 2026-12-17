@@ -16,7 +16,7 @@ import {
 import {
   initializeFirestore, connectFirestoreEmulator,
   persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
-  collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDocs,
+  collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, getDocs,
   writeBatch, serverTimestamp, query, limit,
 } from 'firebase/firestore';
 import { firebaseConfig, USE_EMULATORS, BOARD_ID } from './config.js';
@@ -154,6 +154,20 @@ export async function deleteItem(id, subcollections = []) {
     toDelete.slice(i, i + 400).forEach((r) => batch.delete(r));
     await batch.commit();
   }
+}
+
+// ---------------------------------------------------------------------------
+//  Pictures: full-size image lives in items/{id}/full/data = { webp }
+// ---------------------------------------------------------------------------
+
+// Use inside createItem's extraWrites so card + picture are saved atomically.
+export const fullImageRef = (itemDocRef) => doc(itemDocRef, 'full', 'data');
+
+// Fetch the full picture once (no live listener: pictures never change).
+// Returns a data: URL string, or null if missing.
+export async function loadFullImage(id) {
+  const snap = await getDoc(fullImageRef(itemRef(id)));
+  return snap.exists() ? snap.data().webp : null;
 }
 
 // Expose a few things for sub-collection users (chat, chess, pictures).

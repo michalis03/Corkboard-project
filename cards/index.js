@@ -26,13 +26,16 @@
 //    Expanded: ({ item, members, me, close }) => html`…`, // opened view
 //    frameStyle: (item) => ({ background: … }),     // optional card style
 //    subcollections: ['messages'],  // deleted together with the card
+//    openAfterCreate: false,        // don't open the card right after adding it
 //    expandedSize: 'small' | 'large',  // modal width on desktop
 //  }
 
 import note from './note.js';
+import image from './image.js';
 
 export const CARD_TYPES = {
   [note.type]: note,
+  [image.type]: image,
 };
 
 // Order of the "add" buttons in the toolbar.

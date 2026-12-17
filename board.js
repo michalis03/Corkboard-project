@@ -181,7 +181,9 @@ export function Board({ items, members, me, onError }) {
   async function create(def, fields = {}, extraWrites) {
     try {
       const id = await createItem(me, { type: def.type, ...placement(def), ...fields }, extraWrites);
-      setOpenId(id); // open it straight away so you can start typing
+      // Open it straight away (e.g. so you can start typing a note), unless
+      // the card type says not to (pictures: you've just seen it).
+      if (def.openAfterCreate !== false) setOpenId(id);
     } catch (e) {
       onError(friendlyError(e));
     }

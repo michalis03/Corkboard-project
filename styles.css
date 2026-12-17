@@ -196,3 +196,28 @@ code { font-size: .8em; background: #0001; padding: 1px 4px; border-radius: 4px;
   position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 200; pointer-events: none;
   background: #ff9800; color: #000; font: 700 11px system-ui; padding: 2px 8px; border-radius: 0 0 6px 6px;
 }
+
+/* ---------- picture card ---------- */
+.photo-preview { display: flex; flex-direction: column; height: 100%; gap: 4px; }
+.photo-preview img {
+  flex: 1; min-height: 0; width: 100%; object-fit: cover; display: block; background: #eee;
+  pointer-events: none;          /* so the card, not the image, gets drag events */
+  -webkit-user-drag: none;
+}
+.photo-missing { flex: 1; display: grid; place-items: center; background: #eee; font-size: 2rem; }
+.photo-caption {
+  height: 22px; font: 14px/22px "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive, system-ui;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 22px;
+}
+.photo-full { background: #222; border-radius: 8px; display: grid; place-items: center; overflow: hidden; }
+.photo-full img { max-width: 100%; max-height: 70dvh; display: block; }
+.photo-full img.loading { filter: blur(6px); width: 100%; }
+.photo-caption-big { font-size: 1.1rem; }
+.photo-pick-preview { max-width: 100%; max-height: 40dvh; display: block; margin: 10px auto; border-radius: 6px; }
+.file-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.file-pick-btn {
+  display: inline-block; padding: 12px 16px; border-radius: 8px; background: var(--ink); color: #fff;
+  cursor: pointer; font-weight: 600; min-height: var(--tap);
+}
+.file-pick input:focus-visible + .file-pick-btn { outline: 3px solid var(--accent); }
+@media (max-width: 640px) { .photo-full img { max-height: 60dvh; } }
