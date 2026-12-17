@@ -176,7 +176,7 @@ Do these once, in order. ☐ = tick when done.
     *Application restrictions: Websites* → add
     `https://michalis03.github.io/*`, `http://localhost:8000/*`,
     `http://127.0.0.1:8000/*` and the auth domain
-    `https://YOUR_PROJECT_ID.firebaseapp.com/*`. This stops other websites
+    `https://project-corckboard.firebaseapp.com/*`. This stops other websites
     from using your key, which mainly protects your quota. It's not access
     control: the rules are.
 
@@ -234,7 +234,7 @@ npm install -g firebase-tools
 firebase login            # opens a browser; never paste tokens anywhere
 ```
 
-Then set your project ID in `.firebaserc` (replace `YOUR_FIREBASE_PROJECT_ID`) and:
+`.firebaserc` already points at the project (`project-corckboard`), so just run:
 
 ```bash
 firebase deploy --only firestore:rules

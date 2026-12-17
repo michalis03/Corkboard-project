@@ -11,12 +11,12 @@
 //  /members/{uid}, managed from the app's "Members" panel (admins only).
 
 export const firebaseConfig = {
-  apiKey: 'PASTE_API_KEY',
-  authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
-  projectId: 'YOUR_PROJECT_ID',
-  storageBucket: 'YOUR_PROJECT_ID.firebasestorage.app',
-  messagingSenderId: 'PASTE_SENDER_ID',
-  appId: 'PASTE_APP_ID',
+  apiKey: 'AIzaSyD1qeRhnwF9uBd-vHIQaaGTt0WP-NXLWiE',
+  authDomain: 'project-corckboard.firebaseapp.com',
+  projectId: 'project-corckboard',
+  storageBucket: 'project-corckboard.firebasestorage.app',
+  messagingSenderId: '134073793699',
+  appId: '1:134073793699:web:c56cfbfa78057c1ea29316',
 };
 
 // True until the placeholders above are replaced. The app then shows a
