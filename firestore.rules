@@ -1,0 +1,261 @@
+rules_version = '2';
+
+// =============================================================================
+//  Corkboard — Firestore security rules
+// =============================================================================
+//
+//  The web page and the Firebase config are PUBLIC. Anyone can read them and
+//  talk to Firebase directly with the API key — including creating their own
+//  Auth account through the REST API. So a valid login means nothing on its
+//  own. The ONLY thing that grants access is a document at
+//
+//        /members/{uid}        { name, colour, email, admin }
+//
+//  …and only an admin can create/delete those. The very first admin document
+//  is created by hand in the Firebase console (the console bypasses rules).
+//
+//  Everything that is not explicitly allowed below is denied.
+//
+//  Data layout (see README for the "card vs contents" idea):
+//    /members/{uid}
+//    /board/{boardId}                                   { name }
+//    /board/{boardId}/items/{itemId}                    the card on the board
+//    /board/{boardId}/items/{itemId}/messages/{msgId}   chat messages
+//    /board/{boardId}/items/{itemId}/state/game         chess game state
+//    /board/{boardId}/items/{itemId}/full/data          full-size picture
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers: who is calling? -----------------------------------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function memberPath(uid) {
+      return /databases/$(database)/documents/members/$(uid);
+    }
+
+    // Signed in AND has a members/{uid} doc. One document read per request
+    // (Firestore caches repeated lookups of the same doc within a request).
+    function isMember() {
+      return signedIn() && exists(memberPath(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isMember() && get(memberPath(request.auth.uid)).data.admin == true;
+    }
+
+    // Is some OTHER uid (e.g. a chess opponent) a member?
+    function isMemberUid(uid) {
+      return uid is string && exists(memberPath(uid));
+    }
+
+    // Only these keys changed between the stored doc and the new one.
+    function onlyChanged(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // ---------- members -----------------------------------------------------
+
+    function validMember(uid) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['name', 'colour', 'admin'])
+          && d.keys().hasOnly(['name', 'colour', 'admin', 'email', 'createdAt'])
+          && d.name is string && d.name.size() >= 1 && d.name.size() <= 40
+          && d.colour is string && d.colour.matches('^#[0-9a-fA-F]{6}$')
+          && d.admin is bool
+          && (!('email' in d) || (d.email is string && d.email.size() <= 200))
+          // An admin may not remove their own admin flag (avoids locking
+          // everyone out by accident).
+          && (uid != request.auth.uid || d.admin == true);
+    }
+
+    match /members/{uid} {
+      allow read: if isMember();
+      allow create, update: if isAdmin() && validMember(uid);
+      // An admin can remove anyone except themselves.
+      allow delete: if isAdmin() && uid != request.auth.uid;
+    }
+
+    // ---------- the board ---------------------------------------------------
+
+    match /board/{boardId} {
+      allow read: if isMember();
+      allow create, update: if isAdmin()
+                            && request.resource.data.keys().hasOnly(['name'])
+                            && request.resource.data.name is string
+                            && request.resource.data.name.size() <= 80;
+
+      // ---------- items (the cards on the board) ----------------------------
+
+      function itemPath(itemId) {
+        return /databases/$(database)/documents/board/$(boardId)/items/$(itemId);
+      }
+
+      // The card types the app knows about. Add new types here too.
+      function knownType(t) {
+        return t in ['note', 'image', 'chat', 'chess'];
+      }
+
+      // Position / size / stacking — anyone may change these.
+      function validLayout(d) {
+        return d.x is number && d.y is number
+            && d.x > -100000 && d.x < 100000 && d.y > -100000 && d.y < 100000
+            && d.w is number && d.w >= 40 && d.w <= 2000
+            && d.h is number && d.h >= 40 && d.h <= 2000
+            && d.rot is number && d.rot >= -45 && d.rot <= 45
+            && d.z is number;
+      }
+
+      // Type-specific checks of the creator-owned `content` map.
+      function validContent(d) {
+        return !('content' in d) || (
+          d.content is map && (
+            d.type != 'note' || (
+              d.content.keys().hasOnly(['text', 'colour'])
+              && (!('text' in d.content) || (d.content.text is string && d.content.text.size() <= 2000))
+              && (!('colour' in d.content) || (d.content.colour is string && d.content.colour.matches('^#[0-9a-fA-F]{6}$')))
+            )
+          ) && (
+            d.type != 'image' || (
+              d.content.keys().hasOnly(['caption'])
+              && (!('caption' in d.content) || (d.content.caption is string && d.content.caption.size() <= 300))
+            )
+          ) && (
+            d.type != 'chat' || (
+              d.content.keys().hasOnly(['title'])
+              && (!('title' in d.content) || (d.content.title is string && d.content.title.size() <= 80))
+            )
+          )
+        );
+      }
+
+      // `preview` is small data shown on the board (last chat message,
+      // chess position, picture thumbnail). Any member may update it, since
+      // e.g. both chess players need to. Size checks for its known fields:
+      function validPreview(d) {
+        return !('preview' in d) || (
+          d.preview is map
+          && (!('thumb' in d.preview) || (d.preview.thumb is string && d.preview.thumb.size() <= 40000))
+          && (!('text' in d.preview) || (d.preview.text is string && d.preview.text.size() <= 300))
+          && (!('fen' in d.preview) || (d.preview.fen is string && d.preview.fen.size() <= 100))
+        );
+      }
+
+      match /items/{itemId} {
+        allow read: if isMember();
+
+        allow create: if isMember()
+          && request.resource.data.keys().hasAll(['type', 'x', 'y', 'w', 'h', 'rot', 'z', 'createdBy', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['type', 'x', 'y', 'w', 'h', 'rot', 'z', 'createdBy', 'createdAt', 'content', 'preview'])
+          && knownType(request.resource.data.type)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && validLayout(request.resource.data)
+          && validContent(request.resource.data)
+          && validPreview(request.resource.data);
+
+        allow update: if isMember()
+          && validLayout(request.resource.data)
+          && validPreview(request.resource.data)
+          && (
+            // Anyone: move / resize / rotate / restack / refresh preview.
+            onlyChanged(['x', 'y', 'w', 'h', 'rot', 'z', 'preview'])
+            ||
+            // Creator only: may also change content and type.
+            (resource.data.createdBy == request.auth.uid
+              && onlyChanged(['x', 'y', 'w', 'h', 'rot', 'z', 'preview', 'content', 'type'])
+              && knownType(request.resource.data.type)
+              && validContent(request.resource.data))
+          );
+
+        allow delete: if isMember() && resource.data.createdBy == request.auth.uid;
+
+        // Helpers about the parent card. `get` sees the database BEFORE this
+        // request; `getAfter` sees it AFTER (needed when the card and its
+        // sub-document are created together in one batch).
+        function parentBefore() { return get(itemPath(itemId)).data; }
+        function parentAfter()  { return getAfter(itemPath(itemId)).data; }
+
+        // ---------- chat messages -------------------------------------------
+        match /messages/{msgId} {
+          allow read: if isMember();
+          allow create: if isMember()
+            && parentBefore().type == 'chat'
+            && request.resource.data.keys().hasOnly(['uid', 'text', 'ts'])
+            && request.resource.data.keys().hasAll(['uid', 'text', 'ts'])
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.ts == request.time
+            && request.resource.data.text is string
+            && request.resource.data.text.size() >= 1
+            && request.resource.data.text.size() <= 2000;
+          // No editing messages.
+          allow update: if false;
+          // Delete your own message — or the card's creator deletes all of
+          // them when the whole chat card is deleted.
+          allow delete: if isMember()
+            && (resource.data.uid == request.auth.uid
+                || parentBefore().createdBy == request.auth.uid);
+        }
+
+        // ---------- chess game state ----------------------------------------
+        // NOTE: the rules only check WHO may move. Whether a move is LEGAL is
+        // checked by chess.js in the browser only — an accepted trade-off
+        // among friends (see README).
+        match /state/{docId} {
+          allow read: if isMember();
+
+          allow create: if isMember()
+            && docId == 'game'
+            && parentAfter().type == 'chess'
+            && parentAfter().createdBy == request.auth.uid
+            && request.resource.data.keys().hasOnly(['fen', 'pgn', 'white', 'black', 'turn', 'status', 'updatedAt'])
+            && request.resource.data.keys().hasAll(['fen', 'pgn', 'white', 'black', 'turn', 'status'])
+            && isMemberUid(request.resource.data.white)
+            && isMemberUid(request.resource.data.black)
+            && request.resource.data.white != request.resource.data.black
+            && request.auth.uid in [request.resource.data.white, request.resource.data.black]
+            && request.resource.data.turn == 'w'
+            && request.resource.data.fen is string && request.resource.data.fen.size() <= 100
+            && request.resource.data.pgn is string && request.resource.data.pgn.size() <= 20000;
+
+          allow update: if isMember()
+            && request.resource.data.white == resource.data.white
+            && request.resource.data.black == resource.data.black
+            && request.resource.data.turn in ['w', 'b']
+            && request.resource.data.fen is string && request.resource.data.fen.size() <= 100
+            && request.resource.data.pgn is string && request.resource.data.pgn.size() <= 20000
+            && (
+              // The player whose turn it is makes a move.
+              request.auth.uid == (resource.data.turn == 'w' ? resource.data.white : resource.data.black)
+              ||
+              // Either player may change only the status (resign / agree draw).
+              (request.auth.uid in [resource.data.white, resource.data.black]
+                && onlyChanged(['status', 'updatedAt']))
+            );
+
+          allow delete: if isMember() && parentBefore().createdBy == request.auth.uid;
+        }
+
+        // ---------- full-size picture ---------------------------------------
+        // Base64 WebP string. Capped well below the 1 MiB document limit.
+        match /full/{docId} {
+          allow read: if isMember();
+          allow create, update: if isMember()
+            && docId == 'data'
+            && parentAfter().type == 'image'
+            && parentAfter().createdBy == request.auth.uid
+            && request.resource.data.keys().hasOnly(['webp'])
+            && request.resource.data.webp is string
+            && request.resource.data.webp.size() <= 900000;
+          allow delete: if isMember() && parentBefore().createdBy == request.auth.uid;
+        }
+      }
+    }
+
+    // Anything else: no match → denied.
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "corkboard-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Tests for firestore.rules, run against the local Firestore emulator.",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-corkboard --config ../firebase.json \"node --test --test-reporter=spec rules.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.5.1",
+    "firebase-tools": "^16.0.0"
+  }
+}
