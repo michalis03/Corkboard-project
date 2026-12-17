@@ -1,0 +1,150 @@
+// =============================================================================
+//  app.js — entry point: login screen → member check → board.
+// =============================================================================
+//  Flow:
+//    1. Wait for Firebase Auth to tell us who (if anyone) is logged in.
+//    2. Not logged in       → <Login>.
+//    3. Logged in           → listen to /members. If the rules refuse
+//                             (permission-denied), this login is not a member
+//                             → <NotMember>.
+//    4. Member              → listen to the board's items → <Board>.
+
+import { html, useState, useEffect } from './html.js';
+import { createRoot } from 'react-dom/client';
+import { NOT_CONFIGURED, USE_EMULATORS } from './config.js';
+import {
+  watchAuth, watchMembers, watchItems, login, logout, resetPassword, friendlyError,
+} from './firebase.js';
+import { Board } from './board.js';
+import { AdminPanel } from './admin.js';
+import { Avatar } from './ui.js';
+
+function App() {
+  const [user, setUser] = useState(undefined);       // undefined = still checking
+  const [members, setMembers] = useState(null);      // null = loading
+  const [notMember, setNotMember] = useState(false);
+  const [items, setItems] = useState([]);
+  const [error, setError] = useState('');
+
+  // 1. Who is logged in?
+  useEffect(() => watchAuth(setUser), []);
+
+  // 3. Members list (also our membership check).
+  useEffect(() => {
+    setMembers(null); setNotMember(false); setItems([]);
+    if (!user) return;
+    return watchMembers(setMembers, (e) => {
+      if (e.code === 'permission-denied') setNotMember(true);
+      else setError(friendlyError(e));
+    });
+  }, [user?.uid]);
+
+  const isMember = !!(user && members && members[user.uid]);
+
+  // 4. The cards on the board — one listener for the whole board.
+  useEffect(() => {
+    if (!isMember) return;
+    return watchItems(setItems, (e) => setError(friendlyError(e)));
+  }, [isMember]);
+
+  // Auto-hide error messages.
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(''), 6000);
+    return () => clearTimeout(t);
+  }, [error]);
+
+  let body;
+  if (NOT_CONFIGURED && !USE_EMULATORS) body = html`<${NotConfigured} />`;
+  else if (user === undefined) body = html`<div className="splash">📌 Loading…</div>`;
+  else if (!user) body = html`<${Login} />`;
+  else if (notMember || (members && !members[user.uid])) body = html`<${NotMember} user=${user} />`;
+  else if (!members) body = html`<div className="splash">📌 Loading board…</div>`;
+  else body = html`<${Main} me=${user.uid} members=${members} items=${items} onError=${setError} />`;
+
+  return html`
+    ${body}
+    ${error && html`<div className="toast" role="alert" onClick=${() => setError('')}>${error}</div>`}
+    ${USE_EMULATORS && html`<div className="emu-badge">EMULATOR</div>`}`;
+}
+
+// ---------------------------------------------------------------------------
+function Main({ me, members, items, onError }) {
+  const [showAdmin, setShowAdmin] = useState(false);
+  const meM = members[me];
+  return html`
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">📌 Corkboard</div>
+        <div className="who">
+          ${meM.admin && html`<button className="ghost" onClick=${() => setShowAdmin(true)}>👥 Members</button>`}
+          <${Avatar} member=${meM} size=${26} />
+          <span className="hide-narrow">${meM.name}</span>
+          <button className="ghost" onClick=${logout}>Log out</button>
+        </div>
+      </header>
+      <${Board} items=${items} members=${members} me=${me} onError=${onError} />
+      ${showAdmin && html`<${AdminPanel} members=${members} me=${me} onClose=${() => setShowAdmin(false)} />`}
+    </div>`;
+}
+
+// ---------------------------------------------------------------------------
+function Login() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true); setMsg('');
+    try { await login(email, password); }
+    catch (err) { setMsg(friendlyError(err)); setBusy(false); }
+  }
+
+  async function forgot() {
+    if (!email) return setMsg('Type your email above first.');
+    try { await resetPassword(email); setMsg('If that email has an account, a reset link is on its way.'); }
+    catch (err) { setMsg(friendlyError(err)); }
+  }
+
+  return html`
+    <div className="center-page">
+      <form className="login" onSubmit=${submit}>
+        <h1>📌 Corkboard</h1>
+        <p className="muted">A private board for friends. Accounts are made by the admin.</p>
+        <label>Email<input type="email" autoComplete="username" required value=${email}
+          onChange=${(e) => setEmail(e.target.value)} /></label>
+        <label>Password<input type="password" autoComplete="current-password" required value=${password}
+          onChange=${(e) => setPassword(e.target.value)} /></label>
+        <button className="primary" disabled=${busy}>${busy ? 'Logging in…' : 'Log in'}</button>
+        <button type="button" className="link" onClick=${forgot}>Forgot password?</button>
+        ${msg && html`<p className="status-msg">${msg}</p>`}
+      </form>
+    </div>`;
+}
+
+function NotMember({ user }) {
+  return html`
+    <div className="center-page">
+      <div className="login">
+        <h1>🚫 Not on the list</h1>
+        <p>You're logged in as <strong>${user.email}</strong>, but this account isn't a member of the board.</p>
+        <p className="muted small">Ask the admin to add you. Your UID: <code>${user.uid}</code></p>
+        <button className="primary" onClick=${logout}>Log out</button>
+      </div>
+    </div>`;
+}
+
+function NotConfigured() {
+  return html`
+    <div className="center-page">
+      <div className="login">
+        <h1>📌 Almost there</h1>
+        <p>This Corkboard isn't connected to a Firebase project yet.</p>
+        <p className="muted small">Paste your Firebase web-app config into <code>config.js</code> (see README → Setup).</p>
+      </div>
+    </div>`;
+}
+
+createRoot(document.getElementById('root')).render(html`<${App} />`);

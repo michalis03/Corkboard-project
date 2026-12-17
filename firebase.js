@@ -1,0 +1,179 @@
+// =============================================================================
+//  firebase.js — every call to Firebase goes through this file.
+// =============================================================================
+//  The rest of the app never imports Firebase directly; it calls the small
+//  functions exported here. That keeps database paths in one place.
+//
+//  Remember: nothing here is "security". The page is public and anyone could
+//  call Firebase without it. firestore.rules decides what is allowed.
+
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth, initializeAuth, inMemoryPersistence, connectAuthEmulator,
+  onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  sendPasswordResetEmail, createUserWithEmailAndPassword,
+} from 'firebase/auth';
+import {
+  initializeFirestore, connectFirestoreEmulator,
+  persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
+  collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDocs,
+  writeBatch, serverTimestamp, query, limit,
+} from 'firebase/firestore';
+import { firebaseConfig, USE_EMULATORS, BOARD_ID } from './config.js';
+
+// In emulator mode we use a fake "demo-" project: the emulators accept any
+// project id that starts with "demo-" and never touch the real cloud.
+const config = USE_EMULATORS
+  ? { apiKey: 'demo-key', projectId: 'demo-corkboard', authDomain: 'localhost' }
+  : firebaseConfig;
+
+export const app = initializeApp(config);
+export const auth = getAuth(app);
+
+// Firestore with an on-device cache shared by all open tabs. Reads come from
+// the cache when possible (cheaper + works offline-ish); writes made offline
+// are queued and sent when the connection returns.
+// (In emulator mode we keep the cache in memory so restarting the emulator
+// doesn't leave stale data in the browser.)
+export const db = initializeFirestore(app, {
+  localCache: USE_EMULATORS
+    ? memoryLocalCache()
+    : persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+});
+
+if (USE_EMULATORS) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
+// ---------------------------------------------------------------------------
+//  Paths
+// ---------------------------------------------------------------------------
+const itemsCol = collection(db, 'board', BOARD_ID, 'items');
+const itemRef = (id) => doc(itemsCol, id);
+const membersCol = collection(db, 'members');
+
+// Make a new random id for a card without writing anything yet.
+export const newItemId = () => doc(itemsCol).id;
+
+// ---------------------------------------------------------------------------
+//  Auth
+// ---------------------------------------------------------------------------
+export const watchAuth = (cb) => onAuthStateChanged(auth, cb);
+export const login = (email, password) => signInWithEmailAndPassword(auth, email.trim(), password);
+export const logout = () => signOut(auth);
+export const resetPassword = (email) => sendPasswordResetEmail(auth, email.trim());
+
+// ---------------------------------------------------------------------------
+//  Members (/members/{uid} = { name, colour, admin, email })
+// ---------------------------------------------------------------------------
+
+// Calls onData({ uid: {name, colour, admin, email}, ... }) on every change.
+// onError fires with code 'permission-denied' if this login isn't a member.
+export function watchMembers(onData, onError) {
+  return onSnapshot(membersCol, (snap) => {
+    const map = {};
+    snap.forEach((d) => { map[d.id] = d.data(); });
+    onData(map);
+  }, onError);
+}
+
+export const saveMember = (uid, data) => setDoc(doc(membersCol, uid), data, { merge: true });
+export const removeMember = (uid) => deleteDoc(doc(membersCol, uid));
+
+// Admin creates a login for a friend.
+//
+// Problem: the normal createUserWithEmailAndPassword() also SIGNS IN as the
+// new user, which would log the admin out. Fix: a second, throw-away Firebase
+// app instance whose login lives only in memory. We create the account
+// there, read its uid, sign that instance out, and the admin stays logged in.
+let helperAuth = null;
+function getHelperAuth() {
+  if (!helperAuth) {
+    const helperApp = initializeApp(config, 'account-maker');
+    helperAuth = initializeAuth(helperApp, { persistence: inMemoryPersistence });
+    if (USE_EMULATORS) connectAuthEmulator(helperAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  }
+  return helperAuth;
+}
+
+export async function createMemberAccount({ email, password, name, colour, admin }) {
+  const ha = getHelperAuth();
+  const cred = await createUserWithEmailAndPassword(ha, email.trim(), password);
+  const uid = cred.user.uid;
+  await signOut(ha);
+  // Now (as the admin) give that uid access.
+  await saveMember(uid, { name, colour, admin: !!admin, email: email.trim() });
+  return uid;
+}
+
+// ---------------------------------------------------------------------------
+//  Board items (cards)
+// ---------------------------------------------------------------------------
+
+// Calls onData([{ id, ...fields }]) whenever any card changes.
+// `hasPendingWrites` tells us a change is our own and not yet confirmed.
+export function watchItems(onData, onError) {
+  return onSnapshot(itemsCol, (snap) => {
+    onData(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+  }, onError);
+}
+
+// Create a card. `fields` = { type, x, y, w, h, rot, z, content?, preview? }.
+// `extraWrites(batch, itemDocRef)` lets a card type create its sub-documents
+// (e.g. the chess game, the full-size picture) in the SAME atomic batch.
+export async function createItem(uid, fields, extraWrites, id = newItemId()) {
+  const ref = itemRef(id);
+  const batch = writeBatch(db);
+  batch.set(ref, { ...fields, createdBy: uid, createdAt: serverTimestamp() });
+  if (extraWrites) extraWrites(batch, ref);
+  await batch.commit();
+  return id;
+}
+
+// Position / size / stacking / preview — any member may change these.
+export const updateItem = (id, patch) => updateDoc(itemRef(id), patch);
+
+// Creator-only: replace the card's content map.
+export const updateContent = (id, content) => updateDoc(itemRef(id), { content });
+
+// Delete a card AND everything stored under it. Firestore does not delete
+// sub-collections automatically, so we list them and delete in batches
+// (max 500 writes per batch; we use 400 to be safe). The card itself goes
+// last so a half-finished delete can simply be retried.
+export async function deleteItem(id, subcollections = []) {
+  const ref = itemRef(id);
+  const toDelete = [];
+  for (const name of subcollections) {
+    const snap = await getDocs(query(collection(ref, name), limit(5000)));
+    snap.forEach((d) => toDelete.push(d.ref));
+  }
+  toDelete.push(ref);
+  for (let i = 0; i < toDelete.length; i += 400) {
+    const batch = writeBatch(db);
+    toDelete.slice(i, i + 400).forEach((r) => batch.delete(r));
+    await batch.commit();
+  }
+}
+
+// Expose a few things for sub-collection users (chat, chess, pictures).
+export { db as firestore, itemRef, collection, doc, onSnapshot, setDoc, updateDoc, serverTimestamp };
+
+// ---------------------------------------------------------------------------
+//  Friendly error messages
+// ---------------------------------------------------------------------------
+export function friendlyError(e) {
+  const code = e?.code || '';
+  const map = {
+    'auth/invalid-credential': 'Wrong email or password.',
+    'auth/invalid-email': 'That email address looks wrong.',
+    'auth/user-disabled': 'This account has been disabled.',
+    'auth/too-many-requests': 'Too many attempts. Wait a minute and try again.',
+    'auth/network-request-failed': 'No connection to the server.',
+    'auth/email-already-in-use': 'That email already has an account. Add them by UID instead.',
+    'auth/weak-password': 'Password must be at least 6 characters.',
+    'permission-denied': 'Not allowed (the security rules said no).',
+    'unavailable': 'Offline — it will sync when the connection returns.',
+  };
+  return map[code] || e?.message || String(e);
+}
