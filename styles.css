@@ -434,3 +434,8 @@ button.poll-option.on-board:hover { border-color: #00000055; }
 .theme-name { font-size: .8rem; font-weight: 600; }
 /* A light ring so the ＋ stays visible on dark themes (night sky, chalkboard). */
 .add-fab { outline: 2px solid #ffffff59; outline-offset: 0; }
+
+/* ---------- activity log (admin) ---------- */
+.activity-list { list-style: none; margin: 8px 0; padding: 0; max-height: 55vh; overflow-y: auto; }
+.activity-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 2px; border-bottom: 1px solid #0000000f; }
+.activity-text { font-size: .9rem; line-height: 1.35; overflow-wrap: anywhere; }

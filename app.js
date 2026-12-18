@@ -16,7 +16,7 @@ import { html, useState, useEffect } from './html.js';
 import { createRoot } from 'react-dom/client';
 import { NOT_CONFIGURED, USE_EMULATORS } from './config.js';
 import {
-  watchAuth, watchMyAccount, watchPeople, watchBoardInfo, watchItems, setBoard, setBoardTheme,
+  watchAuth, watchMyAccount, watchPeople, watchBoardInfo, watchItems, setBoard, setBoardTheme, logActivity,
   login, logout, resetPassword, friendlyError,
 } from './firebase.js';
 import { Board } from './board.js';
@@ -111,6 +111,13 @@ function Main({ me, account, people, boardId, boardName, boardTheme, boards, onC
   // The theme also recolours the frame around the board; back to cork on the way out.
   useEffect(() => { applyFrame(themeById(boardTheme)); }, [boardTheme]);
   useEffect(() => () => applyFrame(themeById(DEFAULT_THEME)), []);
+  // Activity log: 'opened the board', once per board per browser visit.
+  useEffect(() => {
+    if (!boardId || !people) return;
+    const key = 'corkboard.opened.' + me + '.' + boardId;
+    try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch { /* private mode */ }
+    logActivity('open', '', { board: boardId });
+  }, [boardId, !!people]);
   // How you appear on this board (falls back to your account's defaults).
   const meM = people[me] || account;
   return html`

@@ -9,6 +9,10 @@
 //  Accounts tab:
 //    • every login: email, UID, which boards; default name / colour, admin
 //    • send a password-reset email, delete an account (off every board)
+//  Activity tab:
+//    • who did what, newest first: logins, cards added / edited / deleted,
+//      votes, chat (not the messages), chess moves, themes, board changes.
+//      Filter by board or person; clear the whole log.
 //  Setup banner:
 //    • shown once, when no account is on any board yet (right after the move
 //      to multiple boards): puts everyone on the existing board.
@@ -22,6 +26,7 @@ import {
   watchAccounts, watchBoards, watchPeople, saveMember, addToBoard, updatePerson,
   removeFromBoard, createBoard, renameBoard, deleteAccount, createMemberAccount,
   migrateDefaultBoard, addAccountByUid, resetPassword, friendlyError,
+  watchActivity, clearActivity,
 } from './firebase.js';
 import { MEMBER_COLOURS } from './config.js';
 
@@ -54,12 +59,15 @@ export function AdminPanel({ me, account, onClose }) {
       <div className="seg admin-tabs">
         <button type="button" className=${tab === 'boards' ? 'on' : ''} onClick=${() => setTab('boards')}>Boards</button>
         <button type="button" className=${tab === 'accounts' ? 'on' : ''} onClick=${() => setTab('accounts')}>Accounts</button>
+        <button type="button" className=${tab === 'activity' ? 'on' : ''} onClick=${() => setTab('activity')}>Activity</button>
       </div>
       ${!accounts
         ? html`<p className="muted">Loading…</p>`
         : tab === 'boards'
           ? html`<${BoardsTab} me=${me} account=${account} accounts=${accounts} boards=${boards} run=${run} />`
-          : html`<${AccountsTab} me=${me} accounts=${accounts} boards=${boards} run=${run} />`}
+          : tab === 'accounts'
+            ? html`<${AccountsTab} me=${me} accounts=${accounts} boards=${boards} run=${run} />`
+            : html`<${ActivityTab} accounts=${accounts} boards=${boards} run=${run} />`}
       ${msg && html`<p className="status-msg">${msg}</p>`}
     <//>`;
 }
@@ -290,5 +298,96 @@ function ColourPicker({ value, onChange }) {
       ${MEMBER_COLOURS.map((c) => html`
         <button type="button" key=${c} className=${'swatch' + (c === value ? ' on' : '')}
           style=${{ background: c }} onClick=${() => onChange(c)} aria-label=${'Colour ' + c}></button>`)}
+    </div>`;
+}
+
+// ---------------------------------------------------------------------------
+//  Activity log
+// ---------------------------------------------------------------------------
+const ACTIVITY_COUNT = 300; // newest entries loaded
+
+// How each action reads in the list.
+const VERB = {
+  login: '🔑 logged in',
+  open: '👀 opened the board',
+  add: '➕ added',
+  edit: '✏️ edited',
+  delete: '🗑️ deleted',
+  vote: '📊 voted on',
+  unvote: '📊 took back a vote on',
+  'close poll': '🔒 closed',
+  'reopen poll': '🔓 reopened',
+  chat: '💬 wrote in',
+  'chess move': '♟️ played',
+  chess: '♟️ chess game:',
+  theme: '🎨 changed the theme to',
+  'new board': '📌 made the board',
+  'rename board': '📌 renamed the board to',
+  'add person': '👤 added',
+  'remove person': '👤 took off',
+};
+
+function when(ts) {
+  const d = ts?.toDate ? ts.toDate() : null;
+  if (!d) return '';
+  const today = new Date().toDateString() === d.toDateString();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return today ? time : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + time;
+}
+
+function ActivityTab({ accounts, boards, run }) {
+  const [entries, setEntries] = useState(null);
+  const [err, setErr] = useState('');
+  const [board, setBoard] = useState('');   // '' = all boards
+  const [who, setWho] = useState('');       // '' = everyone
+
+  useEffect(() => watchActivity(ACTIVITY_COUNT, setEntries, (e) => setErr(friendlyError(e))), []);
+
+  const boardName = (id) => boards.find((b) => b.id === id)?.name || id;
+  const shown = (entries || []).filter((e) =>
+    (!board || e.board === board) && (!who || e.uid === who));
+
+  function clear() {
+    if (!confirm('Delete the whole activity log? This cannot be undone.')) return;
+    run(clearActivity, 'Activity log cleared.');
+  }
+
+  return html`
+    <div className="activity">
+      <div className="inline-form">
+        <select value=${board} onChange=${(e) => setBoard(e.target.value)} aria-label="Board">
+          <option value="">All boards</option>
+          ${boards.map((b) => html`<option key=${b.id} value=${b.id}>${b.name}</option>`)}
+        </select>
+        <select value=${who} onChange=${(e) => setWho(e.target.value)} aria-label="Person">
+          <option value="">Everyone</option>
+          ${Object.entries(accounts).map(([uid, a]) => html`<option key=${uid} value=${uid}>${a.name}</option>`)}
+        </select>
+      </div>
+      ${err && html`<p className="status-msg">⚠️ ${err}</p>`}
+      ${!entries
+        ? html`<p className="muted">Loading…</p>`
+        : shown.length === 0
+          ? html`<p className="muted">Nothing here yet. Things people do from now on show up here.</p>`
+          : html`
+            <ul className="activity-list">
+              ${shown.map((e) => {
+                const a = accounts[e.uid];
+                const detail = e.action === 'remove person' ? (accounts[e.detail]?.name || 'someone') : e.detail;
+                return html`
+                  <li key=${e.id}>
+                    <${Avatar} member=${a || { name: '?' }} size=${22} />
+                    <div className="activity-text">
+                      <b>${a?.name || 'Someone'}</b> ${VERB[e.action] || e.action} ${detail}
+                      <div className="muted small">${when(e.ts)}${e.board ? ' · ' + boardName(e.board) : ''}</div>
+                    </div>
+                  </li>`;
+              })}
+            </ul>`}
+      <p className="muted small">
+        Showing the newest ${ACTIVITY_COUNT}. Card moves aren't logged, and chat shows only that someone wrote, not what.
+        Only you can see this log.
+      </p>
+      <button className="danger ghost" onClick=${clear}>Clear the log</button>
     </div>`;
 }

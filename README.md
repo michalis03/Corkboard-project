@@ -15,6 +15,8 @@ on the board and opens into a modal (desktop) or full-screen view (phone).
 
 New things are added with the round **＋** button in the bottom-right corner. Polls can be voted on straight from the board: tap an answer on the note (tap it again to take your vote back).
 
+**Activity log:** the admin panel has an **Activity** tab: who logged in or opened a board, added / edited / deleted cards, voted, wrote in a chat (not the message itself), played chess, changed a theme, and your own board changes. Filter by board or person, or clear it. Each person writes their own entries (the rules check who and when); only the admin can read them. Card moves are not logged, and note edits / chat are logged at most once per card every 2 minutes.
+
 **Themes:** the 🎨 button in the top bar picks the board's background (cork, chalkboard, graph paper, polka dots, night sky and more, listed in `themes.js`). It changes for everyone on that board; anyone on the board may change it, and the rules let them touch only the `theme` field.
 
 > _Screenshot / GIF placeholder: add `docs/screenshot.png` and link it here._

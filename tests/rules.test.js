@@ -510,3 +510,31 @@ describe('board themes', () => {
     await assertSucceeds(setDoc(doc(db(ADMIN), 'board/main'), { name: 'Renamed', theme: 'wood' }));
   });
 });
+
+// ---------------------------------------------------------------------------
+describe('activity log', () => {
+  const entry = (uid, extra = {}) => ({ uid, board: 'main', action: 'add', detail: 'note "hi"', ts: serverTimestamp(), ...extra });
+
+  test('a member can log their own action on their board', async () => {
+    await assertSucceeds(setDoc(doc(db(ALICE), 'activity', 'a1'), entry(ALICE, { item: 'n1' })));
+    await assertSucceeds(setDoc(doc(db(ALICE), 'activity', 'a2'), entry(ALICE, { board: '', action: 'login', detail: '' })));
+  });
+
+  test('cannot log as someone else, with a fake time, or on a board you are not on', async () => {
+    await assertFails(setDoc(doc(db(ALICE), 'activity', 'a1'), entry(BOB)));
+    await assertFails(setDoc(doc(db(ALICE), 'activity', 'a1'), entry(ALICE, { ts: Timestamp.now() })));
+    await assertFails(setDoc(doc(db(ALICE), 'activity', 'a1'), entry(ALICE, { board: 'other' })));
+    await assertFails(setDoc(doc(db(STRANGER), 'activity', 'a1'), entry(STRANGER, { board: '' })));
+    await assertFails(setDoc(doc(db(ALICE), 'activity', 'a1'), entry(ALICE, { extra: 1 })));
+  });
+
+  test('only the admin can read or clear the log; nobody can edit it', async () => {
+    await assertSucceeds(setDoc(doc(db(ALICE), 'activity', 'a1'), entry(ALICE)));
+    await assertFails(getDoc(doc(db(ALICE), 'activity', 'a1')));
+    await assertFails(getDoc(doc(db(BOB), 'activity', 'a1')));
+    await assertSucceeds(getDoc(doc(db(ADMIN), 'activity', 'a1')));
+    await assertFails(updateDoc(doc(db(ADMIN), 'activity', 'a1'), { detail: 'x' }));
+    await assertFails(deleteDoc(doc(db(ALICE), 'activity', 'a1')));
+    await assertSucceeds(deleteDoc(doc(db(ADMIN), 'activity', 'a1')));
+  });
+});

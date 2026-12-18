@@ -104,6 +104,32 @@ service cloud.firestore {
       allow delete: if isAdmin() && uid != request.auth.uid;
     }
 
+    // ---------- activity log -------------------------------------------------
+    // Everyone adds their own entries as they do things; only the admin reads
+    // (or clears) them. Entries can't be changed. `board` is '' for a login,
+    // otherwise a board the author is on (the admin: any board).
+    match /activity/{entryId} {
+      allow read, delete: if isAdmin();
+      allow create: if isMember()
+                    && request.resource.data.keys().hasOnly(['uid', 'board', 'action', 'detail', 'item', 'ts'])
+                    && request.resource.data.keys().hasAll(['uid', 'board', 'action', 'detail', 'ts'])
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.ts == request.time
+                    && request.resource.data.action is string
+                    && request.resource.data.action.size() >= 1
+                    && request.resource.data.action.size() <= 20
+                    && request.resource.data.detail is string
+                    && request.resource.data.detail.size() <= 160
+                    && (!('item' in request.resource.data)
+                        || (request.resource.data.item is string && request.resource.data.item.size() <= 40))
+                    && request.resource.data.board is string
+                    && request.resource.data.board.size() <= 40
+                    && (request.resource.data.board == ''
+                        || isAdmin()
+                        || onBoard(request.resource.data.board));
+      allow update: if false;
+    }
+
     // ---------- the board ---------------------------------------------------
 
     match /board/{boardId} {

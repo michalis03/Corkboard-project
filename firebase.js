@@ -70,10 +70,70 @@ const membersCol = collection(db, 'members');
 export const newItemId = () => doc(itemsCol()).id;
 
 // ---------------------------------------------------------------------------
+//  Activity log: activity/{id} = { uid, board, action, detail, item?, ts }
+//  Only the admin can read it (the "Activity" tab). Everyone writes their own
+//  entries as they do things; the rules check the author and the time.
+//  Logging never gets in the way: a failed log entry is silently dropped.
+// ---------------------------------------------------------------------------
+const activityCol = collection(db, 'activity');
+
+// Last known copy of each card on the current board (filled by watchItems),
+// so a log entry can say "voted on: Where shall we eat?" and not just an id.
+const itemCache = new Map();
+
+// A short human description of a card: 'note "buy milk"', 'poll "…"'.
+function describe(item) {
+  if (!item) return 'a card';
+  const c = item.content || {};
+  const text = c.text || c.question || c.caption || c.title || '';
+  const short = text.length > 60 ? text.slice(0, 59) + '…' : text;
+  return short ? `${item.type} "${short}"` : (item.type || 'card');
+}
+
+// Typing in a note saves every second and a chat can be busy: log those at
+// most once per card every QUIET_MS, so the log stays readable.
+const QUIET_MS = 2 * 60 * 1000;
+const QUIET_ACTIONS = new Set(['edit', 'chat']);
+const lastLogged = new Map(); // 'action:item' → time
+
+export function logActivity(action, detail = '', { board = boardId, item = null } = {}) {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  if (item && QUIET_ACTIONS.has(action)) {
+    const key = action + ':' + item, now = Date.now();
+    if (now - (lastLogged.get(key) || 0) < QUIET_MS) return;
+    lastLogged.set(key, now);
+  }
+  const entry = { uid, board: board || '', action, detail: String(detail).slice(0, 160), ts: serverTimestamp() };
+  if (item) entry.item = item;
+  setDoc(doc(activityCol), entry).catch(() => {});
+}
+
+// The newest `count` entries, newest first: onData([{ id, ...entry }]).
+export const watchActivity = (count, onData, onError) =>
+  onSnapshot(query(activityCol, orderBy('ts', 'desc'), limit(count)),
+    (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))), onError);
+
+// Admin: empty the log (in batches of 400).
+export async function clearActivity() {
+  for (;;) {
+    const snap = await getDocs(query(activityCol, limit(400)));
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
+// ---------------------------------------------------------------------------
 //  Auth
 // ---------------------------------------------------------------------------
 export const watchAuth = (cb) => onAuthStateChanged(auth, cb);
-export const login = (email, password) => signInWithEmailAndPassword(auth, email.trim(), password);
+export async function login(email, password) {
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  logActivity('login', '', { board: '' });
+  return cred;
+}
 export const logout = () => signOut(auth);
 export const resetPassword = (email) => sendPasswordResetEmail(auth, email.trim());
 
@@ -123,6 +183,7 @@ export async function addToBoard(id, uid, { name, colour }) {
   batch.set(doc(peopleCol(id), uid), { name, colour });
   batch.update(doc(membersCol, uid), { boards: arrayUnion(id) });
   await batch.commit();
+  logActivity('add person', name, { board: id });
 }
 
 export const updatePerson = (id, uid, { name, colour }) =>
@@ -135,6 +196,7 @@ export async function removeFromBoard(id, uid, hasAccount = true) {
   batch.delete(doc(peopleCol(id), uid));
   if (hasAccount) batch.update(doc(membersCol, uid), { boards: arrayRemove(id) });
   await batch.commit();
+  logActivity('remove person', uid, { board: id });
 }
 
 // New board with the admin on it.
@@ -145,13 +207,20 @@ export async function createBoard(name, me, { name: myName, colour }) {
   batch.set(doc(peopleCol(ref.id), me), { name: myName, colour });
   batch.update(doc(membersCol, me), { boards: arrayUnion(ref.id) });
   await batch.commit();
+  logActivity('new board', name, { board: ref.id });
   return ref.id;
 }
 
-export const renameBoard = (id, name) => setDoc(boardRef(id), { name }, { merge: true });
+export async function renameBoard(id, name) {
+  await setDoc(boardRef(id), { name }, { merge: true });
+  logActivity('rename board', name, { board: id });
+}
 
 // The board's look. Anyone on the board may change it (only this field).
-export const setBoardTheme = (id, theme) => updateDoc(boardRef(id), { theme });
+export async function setBoardTheme(id, theme) {
+  await updateDoc(boardRef(id), { theme });
+  logActivity('theme', theme, { board: id });
+}
 
 // Remove an account everywhere: every board it's on, then the account.
 export async function deleteAccount(uid, boards = []) {
@@ -222,7 +291,10 @@ export function watchItems(onData, onError) {
   return onSnapshot(itemsCol(), (snap) => {
     // serverTimestamps: 'estimate' → our own just-written timestamps show
     // the local time instead of null until the server confirms them.
-    onData(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })));
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+    itemCache.clear();
+    items.forEach((i) => itemCache.set(i.id, i));
+    onData(items);
   }, onError);
 }
 
@@ -235,6 +307,7 @@ export async function createItem(uid, fields, extraWrites, id = newItemId()) {
   batch.set(ref, { ...fields, createdBy: uid, createdAt: serverTimestamp() });
   if (extraWrites) extraWrites(batch, ref);
   await batch.commit();
+  logActivity('add', describe({ type: fields.type, content: fields.content }), { item: id });
   return id;
 }
 
@@ -242,7 +315,13 @@ export async function createItem(uid, fields, extraWrites, id = newItemId()) {
 export const updateItem = (id, patch) => updateDoc(itemRef(id), patch);
 
 // Creator-only: replace the card's content map.
-export const updateContent = (id, content) => updateDoc(itemRef(id), { content });
+export async function updateContent(id, content) {
+  await updateDoc(itemRef(id), { content });
+  const old = itemCache.get(id);
+  const what = old?.type === 'poll' && old.content?.closed !== content.closed
+    ? (content.closed ? 'close poll' : 'reopen poll') : 'edit';
+  logActivity(what, describe({ ...old, content }), { item: id });
+}
 
 // Delete a card AND everything stored under it. Firestore does not delete
 // sub-collections automatically, so we list them and delete in batches
@@ -250,6 +329,7 @@ export const updateContent = (id, content) => updateDoc(itemRef(id), { content }
 // last so a half-finished delete can simply be retried.
 export async function deleteItem(id, subcollections = []) {
   const ref = itemRef(id);
+  const was = describe(itemCache.get(id));
   const toDelete = [];
   for (const name of subcollections) {
     const snap = await getDocs(query(collection(ref, name), limit(5000)));
@@ -261,6 +341,7 @@ export async function deleteItem(id, subcollections = []) {
     toDelete.slice(i, i + 400).forEach((r) => batch.delete(r));
     await batch.commit();
   }
+  logActivity('delete', was, { item: id });
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +379,7 @@ export async function saveChessMove(id, state, preview) {
   batch.update(chessStateRef(itemRef(id)), { ...state, updatedAt: serverTimestamp() });
   batch.update(itemRef(id), { preview });
   await batch.commit();
+  logActivity('chess move', String(state.pgn || '').trim().split(/\s+/).pop() || '', { item: id }); // last move, e.g. Nf3
 }
 
 // Resign / agree a draw: either player may change only the status.
@@ -306,6 +388,7 @@ export async function setChessStatus(id, status, preview) {
   batch.update(chessStateRef(itemRef(id)), { status, updatedAt: serverTimestamp() });
   batch.update(itemRef(id), { preview });
   await batch.commit();
+  logActivity('chess', status, { item: id });
 }
 
 // ---------------------------------------------------------------------------
@@ -333,6 +416,7 @@ export async function sendMessage(id, uid, text) {
   batch.set(ref, { uid, text, ts: serverTimestamp() });
   batch.update(itemRef(id), { preview: { text: text.slice(0, 120), uid, ts: serverTimestamp(), mid: ref.id } });
   await batch.commit();
+  logActivity('chat', describe(itemCache.get(id)), { item: id }); // not the message itself
 }
 
 // Delete one of your own messages. If it was the one shown on the board,
@@ -364,6 +448,9 @@ export async function castVote(id, uid, choices) {
   batch.set(doc(votesCol(id), uid), { choices, ts: serverTimestamp() });
   batch.update(itemRef(id), { ['preview.tally.' + uid]: choices });
   await batch.commit();
+  const poll = itemCache.get(id);
+  const picked = choices.map((i) => poll?.content?.options?.[i] ?? '?').join(', ');
+  logActivity(choices.length ? 'vote' : 'unvote', `${describe(poll)}${picked ? ' → ' + picked : ''}`, { item: id });
 }
 
 // Expose a few things for sub-collection users (chat, chess, pictures).
